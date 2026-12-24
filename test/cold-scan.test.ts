@@ -63,3 +63,36 @@ test('wolf_scan cold start verifies the durable index without a prior refresh', 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('wolf_refresh output stays lossless JSON when AGENTS.md injection is off', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-refresh-'))
+  try {
+    await writeFile(join(root, 'note.txt'), 'hello\n')
+    const app = new Context()
+    app.plugin(SystemPrompt)
+    app.plugin(ToolRuntime)
+    app.plugin(openwolf, { watch: false, injectAgentsMd: false, skillsEnabled: false, digestEnabled: false })
+    let tools
+    for (let i = 0; i < 200; i++) {
+      tools = app.get('tools')
+      if (tools !== undefined) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.ok(tools, 'tools service mounted')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const result = await tools.execute({
+      callId: CallId('refresh-off'),
+      name: 'wolf_refresh',
+      arguments: {},
+      signal: new AbortController().signal,
+      agent: { session: { header: { cwd: root } } },
+    })
+    assert.notEqual(result.isError, true)
+    const value = result.value as Record<string, unknown>
+    assert.equal(value.injected, false)
+    assert.equal('agentsMd' in value, false)
+    assert.ok(Object.values(value).every((v) => v !== undefined), 'no undefined-valued fields')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

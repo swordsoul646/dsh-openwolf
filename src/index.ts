@@ -1054,7 +1054,7 @@ export function apply(ctx: Context, config: Config) {
         totalLines: map.totalLines,
         truncated: map.truncated,
         injected,
-        agentsMd: agentsMd ?? undefined,
+        ...(agentsMd !== null ? { agentsMd } : {}),
         injectedBytes,
       }
     },
