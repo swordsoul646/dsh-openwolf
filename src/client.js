@@ -3,9 +3,10 @@
  *
  * The Host declares every config field `.volatile()`, so `dsh-settings` serves
  * them as the `openwolf` settings namespace (the bundle row id). This module
- * registers a `settings.section` page — listed in Settings and shown as the
- * bundle's Configure page on the Plugins page — that reads and writes that
- * namespace through `ctx.configForms`, with no manual profile editing.
+ * registers the bundle's own settings page (`plugins.bundle.config`, keyed by
+ * the package name) — shown on the Plugins page under this bundle's 设置 tab —
+ * that reads and writes that namespace through `ctx.configForms`, with no
+ * manual profile editing.
  *
  * Hand-written in DSH's client module format (`window.__ModuleLoader__.load`),
  * using only React from the shared module table.
@@ -24,8 +25,6 @@ if (loader !== undefined) {
       const NS = 'openwolf'
       /** Dictionary namespace owned by this page. */
       const LOCALE_NS = 'openwolf.settings'
-      /** Section id shown in Settings and claimed by the bundle row on Plugins. */
-      const PANEL_ID = 'openwolf'
 
       const GROUPS = [
         { id: 'workspace', titleKey: 'group.workspace' },
@@ -453,16 +452,13 @@ if (loader !== undefined) {
       return {
         inject: ['slots', 'locale', 'configForms'],
         apply(ctx) {
-          const t = ctx.locale.bind(LOCALE_NS)
           ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'openwolf: settings dictionaries')
           const form = ctx.configForms.get(NS)
           const controller = createController(form)
           ctx.effect(() => () => { controller.dispose() }, 'openwolf: settings form')
-          ctx.effect(() => ctx.configForms.whileServed([NS], () => ctx.slots.inject('settings.section', () => ctx.slots.register({
-            name: 'settings.section',
-            id: PANEL_ID,
-            order: 9,
-            label: () => t('title'),
+          ctx.effect(() => ctx.configForms.whileServed([NS], () => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+            name: 'plugins.bundle.config',
+            key: '@frankrwu/dsh-openwolf',
             locale: LOCALE_NS,
             inject: () => ({
               hooks: { openwolfSettings: controller.store },

@@ -465,9 +465,9 @@ Verified to load on DSH `0.4.0-alpha.1` (the `wolf_*` tools and skills register)
 ## Config
 
 Everything is schema-validated with sane defaults; nothing needs configuring.
-Recommended: edit it in DSH under **Settings → Plugins → OpenWolf** (or the
-**Configure** page on the plugin's bundle row) — every field takes effect as
-soon as it is saved, with no manual `cordis.patch.yml` editing. The same
+Recommended: edit it in DSH on the Plugins page under **@frankrwu/dsh-openwolf →
+Settings** — every field takes effect as soon as it is saved, with no manual
+`cordis.patch.yml` editing. The same
 configuration can still be overridden in your profile's `cordis.patch.yml`
 (row id `openwolf`):
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-test('client module registers the OpenWolf settings section', async () => {
+test('client module registers the OpenWolf settings page on the Plugins page', async () => {
   let spec: any
   ;(globalThis as any).window = { __ModuleLoader__: { load(loaded: any) { spec = loaded } } }
   try {
@@ -49,11 +49,11 @@ test('client module registers the OpenWolf settings section', async () => {
   exported.apply(ctx)
 
   assert.deepEqual(servedNamespaces, ['openwolf'])
-  const section = registered.find((entry) => entry.options.name === 'settings.section')
-  assert.ok(section, 'settings.section is registered')
-  assert.equal(section.options.id, 'openwolf')
+  assert.equal(registered.some((entry) => entry.options.name === 'settings.section'), false)
+  const section = registered.find((entry) => entry.options.name === 'plugins.bundle.config')
+  assert.ok(section, 'plugins.bundle.config is registered')
+  assert.equal(section.options.key, '@frankrwu/dsh-openwolf')
   assert.equal(section.options.locale, 'openwolf.settings')
-  assert.equal(typeof section.options.label, 'function')
   const face = section.options.inject()
   assert.equal(typeof face.mutate, 'function')
   assert.equal(typeof face.unsetField, 'function')

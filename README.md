@@ -420,9 +420,9 @@ cron 用的。
 
 ## 配置
 
-所有选项经 schema 校验、默认值合理；**无需配置任何东西**。推荐直接在 DSH 里改：
-打开 **设置 → 插件 → OpenWolf**（或插件页上的 **Configure**），所有字段保存后
-立即生效，不需要手动编辑 `cordis.patch.yml`。同一份配置也可以在 profile 的
+所有选项经 schema 校验、默认值合理；**无需配置任何东西**。推荐直接在 DSH 的插件页
+里改：**Plugins → `@frankrwu/dsh-openwolf` → 设置** 标签页，所有字段保存后立即
+生效，不需要手动编辑 `cordis.patch.yml`。同一份配置也可以在 profile 的
 `cordis.patch.yml` 中按行 id（`openwolf`）覆盖：
 
 ```yaml
