@@ -472,7 +472,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         return
       }
       if (source === 'resume') return // history is intact on resume; no digest needed
-      const budget = await brain.digestBudget(agent.options?.model ?? undefined)
+      const budget = await brain.digestBudget(agent.options?.model ?? undefined, config.sessionDigestBudgetTokens)
       // Prefer the harness token meter's fixed-density heuristic for digest
       // budgeting when available; the char-ratio default applies otherwise.
       const meter = ctx.get('tokenMeter') as

@@ -100,7 +100,11 @@ test('digestBudget falls back to the default and honors per-agent budgets', asyn
   })
   assert.equal(await brain.digestBudget(), 900)
   assert.equal(await brain.digestBudget('claude'), 400)
+  // A per-workspace explicit override still wins over the panel fallback.
+  assert.equal(await brain.digestBudget(undefined, 800), 900)
   await brain.writeConfig(DEFAULT_CONFIG)
+  // With the default workspace config, the settings-panel budget applies.
+  assert.equal(await brain.digestBudget(undefined, 800), 800)
 })
 
 test('appendCerebrum inserts under an existing section and creates new ones', async () => {

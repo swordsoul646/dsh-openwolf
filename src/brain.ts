@@ -319,12 +319,24 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
     await this.writeJSON(join(this.dir, 'config.json'), config)
   }
 
-  /** The session-digest budget for an agent name (falls back to default). */
-  async digestBudget(agent?: string): Promise<number> {
+  /**
+   * The session-digest budget for an agent name.
+   *
+   * Precedence: a per-agent budget in the workspace config, then a
+   * workspace config whose default differs from the built-in default (an
+   * explicit per-workspace override), then the plugin-config fallback from
+   * the settings panel, then the built-in default.
+   */
+  async digestBudget(agent?: string, fallback?: number): Promise<number> {
     const cfg = await this.readConfig()
     const ctx = cfg.openwolf.context
-    const budget = agent !== undefined ? ctx.budgets?.[agent] : undefined
-    return budget ?? ctx.sessionDigestBudgetTokens ?? DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens
+    const perAgent = agent !== undefined ? ctx.budgets?.[agent] : undefined
+    if (typeof perAgent === 'number' && Number.isFinite(perAgent) && perAgent > 0) return perAgent
+    const builtIn = DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens
+    const workspace = ctx.sessionDigestBudgetTokens
+    if (typeof workspace === 'number' && Number.isFinite(workspace) && workspace > 0 && workspace !== builtIn) return workspace
+    if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) return fallback
+    return workspace ?? builtIn
   }
 
   /** Token budget for a state file (STATUS.md / cerebrum.md). */

@@ -39,6 +39,9 @@ promoted to `latest` when verified. Version history follows
 
 ### Fixed
 
+- **The settings panel's digest budget is live.** `sessionDigestBudgetTokens`
+  from the plugin settings now feeds the session digest budget whenever the
+  workspace `.dshwolf/config.json` does not carry an explicit override.
 - **Session digest is injected again on DSH >= 0.4.** Current DSH no longer
   emits `agent/session-start` (the event is absent from the running catalog);
   the lifecycle event is `agent/created`, which is serial and awaited with the
