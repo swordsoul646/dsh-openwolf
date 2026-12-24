@@ -103,7 +103,9 @@ if (loader !== undefined) {
         'f.workspaceMode': '工作区范围',
         'f.workspaceMode.hint': '全部工作区生效 / 仅列出的工作区生效 / 排除列出的工作区。',
         'f.workspaces': '工作区列表',
-        'f.workspaces.hint': '一行一个工作区根目录路径（支持 ~ 和带引号的粘贴），用于“仅列表”或“排除列表”。',
+        'f.workspaces.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。',
+        'f.workspaces.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
+        'f.workspaces.loading': '正在读取工作区列表…',
         'f.digestEnabled': '会话摘要',
         'f.sessionDigestBudgetTokens': '摘要预算（token）',
         'f.interceptReads': '读取拦截（anatomy 提示与重复读）',
@@ -175,7 +177,9 @@ if (loader !== undefined) {
         'f.workspaceMode': 'Workspace scope',
         'f.workspaceMode.hint': 'All workspaces, only the listed workspaces, or all except the listed workspaces.',
         'f.workspaces': 'Workspace list',
-        'f.workspaces.hint': 'One workspace root path per line (~ and quoted pastes accepted); used by the "only" and "except" modes.',
+        'f.workspaces.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes.',
+        'f.workspaces.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
+        'f.workspaces.loading': 'Loading workspaces…',
         'f.digestEnabled': 'Session digest',
         'f.sessionDigestBudgetTokens': 'Digest budget (tokens)',
         'f.interceptReads': 'Read interception (anatomy hints, repeated reads)',
@@ -237,6 +241,12 @@ if (loader !== undefined) {
         .ow-textarea { min-height: 64px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
         .ow-input:focus, .ow-select:focus, .ow-textarea:focus { outline: 2px solid var(--dsw-alias-state-info-primary, #4a8cff); outline-offset: 1px; }
         .ow-row-toggle { display: flex; align-items: center; gap: 8px; }
+        .ow-workspace-list { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+        .ow-workspace { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+        .ow-workspace:hover { background: var(--dsw-alias-bg-layer-1, rgba(127,127,127,.08)); }
+        .ow-workspace-main { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+        .ow-workspace-title { font-weight: 500; }
+        .ow-workspace-path { color: var(--dsw-alias-label-tertiary); font-size: 11px; word-break: break-all; }
         .ow-reset { border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; font-size: 12px; text-decoration: underline; }
         .ow-footer { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
         .ow-btn { border-radius: 6px; padding: 6px 14px; font: inherit; cursor: pointer; border: 1px solid var(--dsw-alias-border-l3); background: transparent; color: inherit; }
@@ -257,6 +267,10 @@ if (loader !== undefined) {
 
       /** Parse one draft back to the field's schema value. */
       function fromDraft(def, draft) {
+        if (def.key === 'workspaces') {
+          const list = Array.isArray(draft) ? draft : String(draft ?? '').split(/\r?\n/)
+          return { ok: true, value: list.map((entry) => String(entry).trim()).filter((entry) => entry !== '') }
+        }
         if (def.kind === 'bool') return { ok: true, value: draft === true }
         if (def.kind === 'number') {
           const text = String(draft).trim()
@@ -278,9 +292,21 @@ if (loader !== undefined) {
         }
       }
 
+      /** Compare workspace paths the way the Host stores them. */
+      function normPath(input) {
+        let text = String(input ?? '').trim()
+        if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+          text = text.slice(1, -1).trim()
+        }
+        text = text.replace(/\\/g, '/').replace(/\/+$/, '')
+        if (/^[A-Za-z]:\//.test(text)) text = text.toLowerCase()
+        return text
+      }
+
       function Page(props) {
         const snap = props.useOpenwolfSettings((s) => s)
         const t = props.t
+        const workspaceSnap = typeof props.useWorkspaces === 'function' ? props.useWorkspaces((s) => s) : null
         const [edits, setEdits] = React.useState({})
         const [saving, setSaving] = React.useState(false)
         const [notice, setNotice] = React.useState(null)
@@ -355,6 +381,50 @@ if (loader !== undefined) {
           const resetBtn = overridden && writable ? h('button', { type: 'button', className: 'ow-reset', onClick: () => { void resetField(def.key) } }, t('reset')) : null
           const invalid = notice?.kind === 'invalid' && notice.field === def.key
           const invalidNote = invalid ? h('div', { className: 'ow-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('invalid')) : null
+
+          if (def.key === 'workspaces') {
+            const currentList = Array.isArray(hasEdit ? edits.workspaces : values.workspaces)
+              ? (hasEdit ? edits.workspaces : values.workspaces)
+              : []
+            const registered = Array.isArray(workspaceSnap?.items) ? workspaceSnap.items : []
+            const registeredPaths = new Set(registered.map((item) => normPath(item.path)))
+            // Keep configured paths that are not in DSH's registered list visible
+            // and removable, instead of silently dropping them on the next save.
+            const extras = currentList.filter((p) => !registeredPaths.has(normPath(p)))
+            const rows = registered.map((item) => ({
+              path: item.path,
+              title: item.title || item.path,
+              checked: currentList.some((p) => normPath(p) === normPath(item.path)),
+            })).concat(extras.map((p) => ({
+              path: p,
+              title: p,
+              checked: true,
+              extra: true,
+            })))
+            const toggle = (path, checked) => {
+              const target = normPath(path)
+              const next = checked
+                ? [...currentList.filter((p) => normPath(p) !== target), path]
+                : currentList.filter((p) => normPath(p) !== target)
+              setEdit('workspaces', next)
+            }
+            const emptyText = workspaceSnap?.phase === 'pending' ? t('f.workspaces.loading') : t('f.workspaces.noList')
+            return h('div', { className: 'ow-row', key: def.key },
+              h('div', { className: 'ow-row-head' }, label, resetBtn),
+              rows.length === 0 ? h('div', { className: 'ow-hint' }, emptyText) : null,
+              h('div', { className: 'ow-workspace-list' }, rows.map((row) => {
+                const rowId = `${id}-${normPath(row.path).replace(/[^a-zA-Z0-9]+/g, '-')}`
+                return h('label', { className: 'ow-workspace', key: row.path, htmlFor: rowId },
+                  h('input', {
+                    id: rowId, type: 'checkbox', checked: row.checked, disabled: !writable,
+                    onChange: (e) => { toggle(row.path, e.target.checked) },
+                  }),
+                  h('span', { className: 'ow-workspace-main' },
+                    h('span', { className: 'ow-workspace-title' }, row.title),
+                    h('span', { className: 'ow-workspace-path' }, row.path)))
+              })),
+              hint, invalidNote)
+          }
 
           if (def.kind === 'bool') {
             return h('div', { className: 'ow-row', key: def.key },
