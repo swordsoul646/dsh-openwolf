@@ -5,7 +5,7 @@ test('client module registers the OpenWolf settings section', async () => {
   let spec: any
   ;(globalThis as any).window = { __ModuleLoader__: { load(loaded: any) { spec = loaded } } }
   try {
-    await import('../src/client.ts')
+    await import('../src/client.js')
   } finally {
     delete (globalThis as any).window
   }

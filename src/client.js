@@ -11,18 +11,13 @@
  * using only React from the shared module table.
  */
 
-interface LoaderSpec {
-  id: string
-  factory: (require: (id: string) => any) => unknown
-}
-
-const globalWindow = globalThis as { window?: { __ModuleLoader__?: { load(spec: LoaderSpec): void } } }
+const globalWindow = globalThis
 const loader = globalWindow.window?.__ModuleLoader__
 if (loader !== undefined) {
   loader.load({
     id: '@frankrwu/dsh-openwolf',
     factory(require) {
-      const React = require('react') as any
+      const React = require('react')
       const h = React.createElement
 
       /** Settings namespace = the bundle row id in cordis.patch.yml. */
@@ -32,16 +27,7 @@ if (loader !== undefined) {
       /** Section id shown in Settings and claimed by the bundle row on Plugins. */
       const PANEL_ID = 'openwolf'
 
-      type FieldKind = 'bool' | 'number' | 'string' | 'enum' | 'list' | 'dict'
-
-      interface FieldDef {
-        key: string
-        group: string
-        kind: FieldKind
-        options?: string[]
-      }
-
-      const GROUPS: Array<{ id: string; titleKey: string }> = [
+      const GROUPS = [
         { id: 'workspace', titleKey: 'group.workspace' },
         { id: 'session', titleKey: 'group.session' },
         { id: 'map', titleKey: 'group.map' },
@@ -50,7 +36,7 @@ if (loader !== undefined) {
         { id: 'advanced', titleKey: 'group.advanced' },
       ]
 
-      const FIELDS: FieldDef[] = [
+      const FIELDS = [
         // Workspace scope and master switch.
         { key: 'enabled', group: 'workspace', kind: 'bool' },
         { key: 'workspaceMode', group: 'workspace', kind: 'enum', options: ['all', 'only', 'except'] },
@@ -91,9 +77,9 @@ if (loader !== undefined) {
         // Patterns.
         { key: 'ignore', group: 'advanced', kind: 'list' },
       ]
-      const FIELD_BY_KEY: Record<string, FieldDef> = Object.fromEntries(FIELDS.map((f) => [f.key, f]))
+      const FIELD_BY_KEY = Object.fromEntries(FIELDS.map((f) => [f.key, f]))
 
-      const zh: Record<string, string> = {
+      const zh = {
         title: 'OpenWolf',
         subtitle: '代码地图与第二大脑（dsh-openwolf）。修改在保存后立即生效，无需编辑 cordis 配置。',
         save: '保存',
@@ -165,7 +151,7 @@ if (loader !== undefined) {
         'opt.sortBy.size': '按大小',
       }
 
-      const en: Record<string, string> = {
+      const en = {
         title: 'OpenWolf',
         subtitle: 'Code map and second brain (dsh-openwolf). Changes take effect when saved — no cordis editing needed.',
         save: 'Save',
@@ -262,7 +248,7 @@ if (loader !== undefined) {
       `
 
       /** Draft text/state of one field from its stored JSON value. */
-      function toDraft(def: FieldDef, value: any): any {
+      function toDraft(def, value) {
         if (def.kind === 'bool') return value === true
         if (def.kind === 'list') return Array.isArray(value) ? value.join('\n') : ''
         if (def.kind === 'dict') return JSON.stringify(value ?? {}, null, 2)
@@ -271,7 +257,7 @@ if (loader !== undefined) {
       }
 
       /** Parse one draft back to the field's schema value. */
-      function fromDraft(def: FieldDef, draft: any): { ok: true; value: any } | { ok: false } {
+      function fromDraft(def, draft) {
         if (def.kind === 'bool') return { ok: true, value: draft === true }
         if (def.kind === 'number') {
           const text = String(draft).trim()
@@ -293,8 +279,8 @@ if (loader !== undefined) {
         }
       }
 
-      function Page(props: any) {
-        const snap = props.useOpenwolfSettings((s: any) => s)
+      function Page(props) {
+        const snap = props.useOpenwolfSettings((s) => s)
         const t = props.t
         const [edits, setEdits] = React.useState({})
         const [saving, setSaving] = React.useState(false)
@@ -306,18 +292,18 @@ if (loader !== undefined) {
         if (snap.status === 'unavailable' || snap.value === undefined) {
           return h('div', { className: 'ow-page' }, h('style', null, PAGE_CSS), h('p', { className: 'ow-notice error' }, t('unavailable')))
         }
-        const values: Record<string, any> = snap.value
-        const user: Record<string, any> = (snap.user !== null && typeof snap.user === 'object') ? snap.user : {}
+        const values = snap.value
+        const user = (snap.user !== null && typeof snap.user === 'object') ? snap.user : {}
         const writable = snap.writable === true
         const dirtyKeys = Object.keys(edits)
 
-        const setEdit = (key: string, draft: any): void => {
+        const setEdit = (key, draft) => {
           setNotice(null)
-          setEdits((prev: Record<string, any>) => ({ ...prev, [key]: draft }))
+          setEdits((prev) => ({ ...prev, [key]: draft }))
         }
-        const discardAll = (): void => { setEdits({}); setNotice(null) }
-        const resetField = async (key: string): Promise<void> => {
-          setEdits((prev: Record<string, any>) => {
+        const discardAll = () => { setEdits({}); setNotice(null) }
+        const resetField = async (key) => {
+          setEdits((prev) => {
             const next = { ...prev }
             delete next[key]
             return next
@@ -329,8 +315,8 @@ if (loader !== undefined) {
             setNotice({ kind: 'failed' })
           }
         }
-        const save = async (): Promise<void> => {
-          const ops: any[] = []
+        const save = async () => {
+          const ops = []
           for (const key of dirtyKeys) {
             const def = FIELD_BY_KEY[key]
             if (def === undefined) continue
@@ -358,7 +344,7 @@ if (loader !== undefined) {
           }
         }
 
-        const renderField = (def: FieldDef) => {
+        const renderField = (def) => {
           const id = `ow-field-${def.key}`
           const hasEdit = Object.prototype.hasOwnProperty.call(edits, def.key)
           const current = hasEdit ? edits[def.key] : toDraft(def, values[def.key])
@@ -377,7 +363,7 @@ if (loader !== undefined) {
                 h('div', { className: 'ow-row-toggle' },
                   h('input', {
                     id, type: 'checkbox', checked: current === true, disabled: !writable,
-                    onChange: (e: any) => { setEdit(def.key, e.target.checked) },
+                    onChange: (e) => { setEdit(def.key, e.target.checked) },
                   }),
                   label),
                 resetBtn),
@@ -386,7 +372,7 @@ if (loader !== undefined) {
           if (def.kind === 'enum') {
             return h('div', { className: 'ow-row', key: def.key },
               h('div', { className: 'ow-row-head' }, label, resetBtn),
-              h('select', { id, className: 'ow-select', value: current, disabled: !writable, onChange: (e: any) => { setEdit(def.key, e.target.value) } },
+              h('select', { id, className: 'ow-select', value: current, disabled: !writable, onChange: (e) => { setEdit(def.key, e.target.value) } },
                 (def.options ?? []).map((opt) => {
                   const optKey = `opt.${def.key}.${opt}`
                   const optLabel = t(optKey)
@@ -397,18 +383,18 @@ if (loader !== undefined) {
           if (def.kind === 'number') {
             return h('div', { className: 'ow-row', key: def.key },
               h('div', { className: 'ow-row-head' }, label, resetBtn),
-              h('input', { id, className: 'ow-input', type: 'number', value: current, disabled: !writable, onChange: (e: any) => { setEdit(def.key, e.target.value) } }),
+              h('input', { id, className: 'ow-input', type: 'number', value: current, disabled: !writable, onChange: (e) => { setEdit(def.key, e.target.value) } }),
               hint, invalidNote)
           }
           if (def.kind === 'list' || def.kind === 'dict') {
             return h('div', { className: 'ow-row', key: def.key },
               h('div', { className: 'ow-row-head' }, label, resetBtn),
-              h('textarea', { id, className: 'ow-textarea', value: current, disabled: !writable, spellCheck: false, onChange: (e: any) => { setEdit(def.key, e.target.value) } }),
+              h('textarea', { id, className: 'ow-textarea', value: current, disabled: !writable, spellCheck: false, onChange: (e) => { setEdit(def.key, e.target.value) } }),
               hint, invalidNote)
           }
           return h('div', { className: 'ow-row', key: def.key },
             h('div', { className: 'ow-row-head' }, label, resetBtn),
-            h('input', { id, className: 'ow-input', type: 'text', value: current, disabled: !writable, onChange: (e: any) => { setEdit(def.key, e.target.value) } }),
+            h('input', { id, className: 'ow-input', type: 'text', value: current, disabled: !writable, onChange: (e) => { setEdit(def.key, e.target.value) } }),
             hint, invalidNote)
         }
 
@@ -439,12 +425,12 @@ if (loader !== undefined) {
       }
 
       /** Create the settings controller: one store over the shared config form. */
-      function createController(form: any) {
+      function createController(form) {
         let snapshot = form.getSnapshot()
-        const listeners = new Set<() => void>()
+        const listeners = new Set()
         const store = {
           getSnapshot: () => snapshot,
-          subscribe: (listener: () => void) => {
+          subscribe: (listener) => {
             listeners.add(listener)
             return () => { listeners.delete(listener) }
           },
@@ -455,8 +441,8 @@ if (loader !== undefined) {
         })
         return {
           store,
-          mutate: (ops: any[]) => form.mutate(ops),
-          unsetField: (field: string) => form.unset(field),
+          mutate: (ops) => form.mutate(ops),
+          unsetField: (field) => form.unset(field),
           dispose: () => {
             unsubscribe()
             listeners.clear()
@@ -466,7 +452,7 @@ if (loader !== undefined) {
 
       return {
         inject: ['slots', 'locale', 'configForms'],
-        apply(ctx: any) {
+        apply(ctx) {
           const t = ctx.locale.bind(LOCALE_NS)
           ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'openwolf: settings dictionaries')
           const form = ctx.configForms.get(NS)
