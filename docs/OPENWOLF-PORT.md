@@ -83,7 +83,11 @@ Dashboard binds 127.0.0.1 + timing-safe token; arg arrays only (no shell interpo
 > lives in `.wolf/anatomy.md` and is loaded into context at session start by hooks.
 > dsh-openwolf's v0.1 instead injected the map into `AGENTS.md` so DSH would read
 > it as project instructions, then later added the session digest, read/write
-> interception, `.dshwolf/` brain and the rest.
+> interception, `.dshwolf/` brain and the rest. The v0.1 author stated the
+> reason in the README: DSH's built-in `agent-instructions` plugin already reads
+> `AGENTS.md` into every session "with its own byte budget and change tracking",
+> so writing the map there made it preload automatically — a zero-config drop-in
+> with no custom injection layer at the time.
 
 ## 3. Phased port plan
 
