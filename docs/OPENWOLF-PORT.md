@@ -73,6 +73,18 @@ Dashboard binds 127.0.0.1 + timing-safe token; arg arrays only (no shell interpo
 | staleness via watcher | git-HEAD pin + age-based staleness + rescan reminder (A3) |
 | wolf_map / wolf_file / wolf_refresh | read/write interception hooks (B5/B6/B7), memory/buglog/cerebrum (A4-A7), token ledger/report (C), skills (G), dashboard/daemon/cron (H) |
 
+> **Provenance of the AGENTS.md code-map block.** The managed code-map block in
+> `AGENTS.md` (markers `<!-- dsh-openwolf:start -->` / `<!-- dsh-openwolf:end -->`)
+> was a **dsh-openwolf v0.1.0 feature** (the original `hawk2048/dsh-openwolf`,
+> commit `7d6f10f`, 2026-08-09), before any OpenWolf alignment work. It is not a
+> port of the upstream CLI: upstream OpenWolf writes only a short static snippet
+> into `AGENTS.md` (its `src/templates/agents-md-snippet.md`, pointing at
+> `.wolf/OPENWOLF.md`, `.wolf/cerebrum.md`, `.wolf/anatomy.md`); its project map
+> lives in `.wolf/anatomy.md` and is loaded into context at session start by hooks.
+> dsh-openwolf's v0.1 instead injected the map into `AGENTS.md` so DSH would read
+> it as project instructions, then later added the session digest, read/write
+> interception, `.dshwolf/` brain and the rest.
+
 ## 3. Phased port plan
 
 ### P0 — Context core (v0.2) ✅ SHIPPED (0.2.0-rc.1)
