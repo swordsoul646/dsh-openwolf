@@ -79,8 +79,8 @@ if (loader !== undefined) {
       const FIELD_BY_KEY = Object.fromEntries(FIELDS.map((f) => [f.key, f]))
 
       const zh = {
-        title: 'OpenWolf',
-        subtitle: '代码地图与第二大脑（dsh-openwolf）。修改在保存后立即生效，无需编辑 cordis 配置。',
+        title: 'dsh-openwolf',
+        subtitle: 'DeepSeek Harness 专用插件：代码地图与第二大脑。修改在保存后立即生效，无需编辑 cordis 配置。',
         save: '保存',
         discard: '丢弃修改',
         reset: '恢复默认',
@@ -154,8 +154,8 @@ if (loader !== undefined) {
       }
 
       const en = {
-        title: 'OpenWolf',
-        subtitle: 'Code map and second brain (dsh-openwolf). Changes take effect when saved — no cordis editing needed.',
+        title: 'dsh-openwolf',
+        subtitle: 'DeepSeek Harness plugin: code map and second brain. Changes take effect when saved — no cordis editing needed.',
         save: 'Save',
         discard: 'Discard changes',
         reset: 'Reset to default',

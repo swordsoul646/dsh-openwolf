@@ -32,6 +32,13 @@
 
 [English](README-en.md) | 中文
 
+> **这是 DeepSeek Harness 专用插件，不是上游的 OpenWolf CLI。**
+> `dsh-openwolf`（npm 包 `@frankrwu/dsh-openwolf`）只作为 DSH 插件运行，附带
+> `dshwolf` 命令用于初始化/索引/诊断；它**不是**支持 Claude Code、Codex、
+> OpenCode、Gemini、Cursor 等外部 agent 的
+> [`openwolf`](https://github.com/cytostack/openwolf) 命令行工具，也不与它共享
+> 配置或大脑目录。功能设计参考了上游 OpenWolf，代码是独立的 MIT 实现。
+
 ---
 
 | 不用 dsh-openwolf | 用 dsh-openwolf |
@@ -49,8 +56,9 @@
 编码 agent 很强大，但它们是"盲"的。在打开文件之前，agent 不知道文件里有什么；它分不清 50-token 的配置和 2,000-token 的模块；同一会话里重读同一文件而不自知；跨会话忘记你的纠正；上下文窗口压缩时丢失一切。
 
 dsh-openwolf 给 harness 一个修复这一切的第二大脑——灵感来自
-[Claude Code 版 OpenWolf](https://github.com/cytostack/openwolf)，作为
-**DeepSeek Harness 原生插件**从零实现（MIT，不含 AGPL 参考项目的任何代码）：
+[OpenWolf](https://github.com/cytostack/openwolf)（面向 Claude Code / Codex /
+OpenCode 等编程 agent 的命令行工具），作为 **DeepSeek Harness 原生插件**从零
+实现（MIT，不含 AGPL 参考项目的任何代码）：
 
 - **上下文管理。** 每个会话开始注入一份预算封顶的摘要（当前目标、已知错误、
   已修复 bug、项目地图）。压缩快照 + 压缩感知恢复意味着上下文压缩不再抹掉
@@ -104,7 +112,7 @@ dshwolf init . --agent deepseek-harness   # 初始化 + 接进默认 profile（w
 dsh web                                   # 重启 harness（或重启 GUI）
 ```
 
-也可以指定某个 profile 或全部，OpenWolf 风格：
+也可以指定某个 profile 或全部：
 
 ```bash
 dshwolf init . --agent headless           # 接进 'headless' profile
@@ -159,13 +167,13 @@ dshwolf harness add web                   # 显式接线 + 安装到某个 profi
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
 | `archive/` | `memory archive` 归档的旧记忆行 |
 
-> **为什么用 `.dshwolf/` 而不是 `.wolf/`？** 原版
-> [OpenWolf](https://github.com/cytostack/openwolf)（面向 Claude Code /
-> Codex / OpenCode / Gemini / Cursor）也使用 `.wolf/` 大脑。我们把大脑放在
-> 独立的 `.dshwolf/` 目录，意味着两个工具可以管理**同一个工作区**而互不覆盖
-> 彼此的配置、账本或记忆——未来的 OpenWolf 更新也永远不会逼着这里跟着改。
-> 从本插件旧位置（0.9 之前）迁移：`mv .wolf .dshwolf`。从**原版 OpenWolf**
-> 迁移：`dshwolf import-openwolf`——把 `.wolf/` 的 cerebrum、memory、buglog、
+> **为什么用 `.dshwolf/` 而不是 `.wolf/`？** 上游
+> [OpenWolf](https://github.com/cytostack/openwolf) 命令行工具（面向 Claude Code /
+> Codex / OpenCode / Gemini / Cursor 等外部 agent）使用 `.wolf/` 大脑。我们把
+> 大脑放在独立的 `.dshwolf/` 目录，意味着两个独立工具可以管理**同一个工作区**
+> 而互不覆盖彼此的配置、账本或记忆。从本插件旧位置（0.9 之前）迁移：
+> `mv .wolf .dshwolf`。从**上游 OpenWolf CLI** 迁移：
+> `dshwolf import-openwolf`——把 `.wolf/` 的 cerebrum、memory、buglog、
 > STATUS 增量合并进 `.dshwolf/`（内容级去重、先备份、幂等），详见
 > [命令](#命令)。（文件*格式*遵循 OpenWolf 行为规范——cerebrum、STATUS、
 > buglog、memory——所以一个项目可以选择任一大脑或两者并用。）
@@ -466,9 +474,9 @@ cron 用的。
 
 - **实测 vs 估算** —— 实测数字来自 harness token meter，精确；启发式估算是
   字符比近似。
-- **多 agent 接线 N/A** —— 原版钩 5 个外部 agent（Claude Code/Codex/
-  OpenCode/Gemini/Cursor）；DSH 本身是 agent 平台，一个大脑服务所有 DSH
-  会话与子代理。
+- **多 agent 接线 N/A** —— 上游 OpenWolf CLI 会钩 Claude Code/Codex/
+  OpenCode/Gemini/Cursor 等外部 agent；dsh-openwolf 只面向 DeepSeek Harness
+  （一个大脑服务所有 DSH 会话与子代理），不把这些 agent 当作宿主。
 - **cron 引擎自研** —— 每次运行 0 token，有意不接 harness 的模型面向调度器
   （后者每次触发烧一次 LLM 轮次）。
 - **dashboard 是零依赖服务器渲染单页**（面板子集），非 React SPA。

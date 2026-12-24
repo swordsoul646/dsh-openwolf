@@ -89,6 +89,9 @@ function flagValue(rest, name, fallback) {
 
 const USAGE = `usage: dshwolf <command> [args]
 
+  dsh-openwolf companion CLI for DeepSeek Harness — not the upstream OpenWolf CLI
+  (the one for Claude Code / Codex / OpenCode and other external agents).
+
   Brain lifecycle
     dshwolf init [dir]            initialize .dshwolf/ brain
                                   (--agent <profile|all|deepseek-harness> also wires the harness)

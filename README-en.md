@@ -32,6 +32,14 @@
 
 English | [中文](README.md)
 
+> **This is a DeepSeek Harness plugin, not the upstream OpenWolf CLI.**
+> `dsh-openwolf` (npm package `@frankrwu/dsh-openwolf`) runs as a DSH plugin and
+> ships the `dshwolf` command for init/index/diagnostics; it is **not** the
+> [`openwolf`](https://github.com/cytostack/openwolf) command-line tool for
+> Claude Code, Codex, OpenCode, Gemini, Cursor, and other external agents, and it
+> shares neither configuration nor brain directories with it. The feature design
+> follows upstream OpenWolf; the code is an independent MIT implementation.
+
 ---
 
 | Without dsh-openwolf | With dsh-openwolf |
@@ -53,9 +61,10 @@ forgets your corrections between sessions, and loses everything when its
 context window compacts.
 
 dsh-openwolf gives the harness a second brain that fixes all of that —
-inspired by [OpenWolf](https://github.com/cytostack/openwolf) for Claude Code,
-implemented from scratch as a **native DeepSeek Harness plugin** (MIT, no code
-from the AGPL reference):
+inspired by [OpenWolf](https://github.com/cytostack/openwolf), the command-line
+tool for Claude Code / Codex / OpenCode and other coding agents — implemented
+from scratch as a **native DeepSeek Harness plugin** (MIT, no code from the AGPL
+reference):
 
 - **Context management.** A budget-capped digest of your project's most
   valuable state (current goals, known mistakes, fixed bugs, the project map)
@@ -118,7 +127,7 @@ dshwolf init . --agent deepseek-harness   # initialize + wire the default profil
 dsh web                                   # restart the harness (or restart the GUI)
 ```
 
-Or pick a specific profile / all profiles, OpenWolf-style:
+Or pick a specific profile / all profiles:
 
 ```bash
 dshwolf init . --agent headless           # wire the 'headless' profile
@@ -177,13 +186,14 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
 | `archive/` | Old memory rows moved by `memory archive` |
 
-> **Why `.dshwolf/` and not `.wolf/`?** The original
-> [OpenWolf](https://github.com/cytostack/openwolf) (for Claude Code / Codex /
-> OpenCode / Gemini / Cursor) also uses a `.wolf/` brain. Keeping ours in a
-> separate `.dshwolf/` directory means both tools can manage the **same
-> workspace** without overwriting each other's config, ledger, or memory —
-> and a future OpenWolf update can never force a change here. Migrating from
-> this plugin's old `.wolf/` location (pre-0.9): `mv .wolf .dshwolf`.
+> **Why `.dshwolf/` and not `.wolf/`?** The upstream
+> [OpenWolf](https://github.com/cytostack/openwolf) command-line tool (for
+> Claude Code / Codex / OpenCode / Gemini / Cursor and other external agents)
+> uses a `.wolf/` brain. Keeping ours in a separate `.dshwolf/` directory means
+> both independent tools can manage the **same workspace** without overwriting
+> each other's config, ledger, or memory. Migrating from this plugin's old
+> `.wolf/` location (pre-0.9): `mv .wolf .dshwolf`. Migrating from the upstream
+> OpenWolf CLI: `dshwolf import-openwolf`.
 > (The file *formats* follow the OpenWolf behavioral spec — cerebrum,
 > STATUS, buglog, memory — so a project can adopt either or both brains.)
 
@@ -514,9 +524,10 @@ own defaults.
 
 - **Measured vs estimated** — measured figures come from the harness token
   meter and are exact; heuristic estimates are a char-ratio approximation.
-- **Multi-agent wiring is N/A** — the reference hooks five external agents
-  (Claude Code/Codex/OpenCode/Gemini/Cursor); DSH is the agent platform
-  itself, so one brain serves every DSH session and subagent.
+- **Multi-agent wiring is N/A** — the upstream OpenWolf CLI hooks external
+  agents (Claude Code/Codex/OpenCode/Gemini/Cursor); dsh-openwolf targets
+  DeepSeek Harness only (one brain serves every DSH session and subagent) and
+  does not host those agents.
 - **The cron engine is self-contained** — zero token per run, chosen
   deliberately over the harness's model-facing scheduler (which burns an LLM
   turn per trigger).

@@ -65,6 +65,14 @@ promoted to `latest` when verified. Version history follows
   instead of failing with "no index cached"; it neither requires a prior
   `wolf_refresh` nor creates brain files.
 
+### Changed
+
+- **Scope made explicit.** READMEs, docs, the generated `OPENWOLF.md` protocol,
+  the settings page title and the package description now state that
+  dsh-openwolf is the DeepSeek Harness plugin (and its companion `dshwolf` CLI),
+  not the upstream OpenWolf CLI for Claude Code / Codex / OpenCode / Gemini /
+  Cursor. No runtime behavior changed.
+
 ### Changed (host contract)
 
 - **Published as `@frankrwu/dsh-openwolf`.** The fork's npm name moved from the

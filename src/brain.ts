@@ -281,9 +281,11 @@ export class WolfBrain {
 
   private defaultMarkdown(file: string): string {
     if (file === 'OPENWOLF.md') {
-      return `# OpenWolf Operating Protocol (dsh-openwolf)
+      return `# dsh-openwolf Operating Protocol
 
-This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protocol:
+This workspace uses the dsh-openwolf plugin for DeepSeek Harness — not the
+upstream OpenWolf CLI for Claude Code / Codex / OpenCode and other agents.
+It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
 
 1. **Anatomy first** — before reading a whole file, consult \`.dshwolf/anatomy.md\`
    (or the injected code map): description, token estimate, symbols with line

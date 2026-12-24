@@ -1,5 +1,9 @@
 # OpenWolf 复刻复盘 (Replication Review)
 
+> 范围说明：本仓库是 **dsh-openwolf**（DeepSeek Harness 插件及其 `dshwolf` 辅助
+> CLI），不是面向 Claude Code / Codex / OpenCode / Gemini / Cursor 的上游 OpenWolf
+> CLI；上游仅作为行为参考，未复制其代码。
+
 Status: post-completion review of `dsh-openwolf` against the reference
 [OpenWolf v2.0.1](https://www.npmjs.com/package/openwolf) source (read from the
 published tarball). Scope: replication degree per feature, then optimization

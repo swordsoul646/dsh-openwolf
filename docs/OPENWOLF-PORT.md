@@ -1,5 +1,10 @@
 # OpenWolf Port Plan (v0.2 → v0.x)
 
+> Scope: this repository is **dsh-openwolf**, a DeepSeek Harness plugin (and its
+> companion `dshwolf` CLI), not the upstream OpenWolf CLI for Claude Code /
+> Codex / OpenCode / Gemini / Cursor. The upstream OpenWolf is the behavioral
+> reference; none of its code is copied.
+
 Goal: **feature-complete replication of [OpenWolf v2.0.1](https://www.npmjs.com/package/openwolf) on DeepSeek Harness**, implemented natively as DSH plugins (MIT, independent implementation — the reference source is AGPL-3.0 and is used **only to understand the feature set and mechanisms, never copied**).
 
 Source of truth for this inventory: the published `openwolf@2.0.1` npm tarball (README, `dist/src/**`, `dist/hooks/**`), read on 2026-08-14.
