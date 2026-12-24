@@ -173,9 +173,9 @@ dshwolf harness status                                # 只读查询：哪些 pr
 **无需任何手动初始化**——插件在工作区的首次使用时惰性初始化大脑，之后自动
 重扫：
 
-- **首次接触**：第一次调用 `wolf_*` 工具（或第一个带 `injectAgentsMd` 的
-  会话）即创建 `.dshwolf/`（含 `.gitignore`）、扫描一次工作区、把上游式
-  短指引写入 `AGENTS.md`。不需要单独执行 init。
+- **首次接触**：第一次调用 `wolf_*` 工具，或新会话注入摘要时，即创建
+  `.dshwolf/`（含 `.gitignore`）；第一次 `wolf_map` / `wolf_refresh` 扫描工作区。
+  不需要单独执行 init。
 - **自动刷新**：防抖 watcher 在文件变更时重扫；`write`/`edit` 结果立即
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
 - **会话开始摘要**：每个新会话注入预算封顶的渐进摘要（状态文件索引、真正填写的
@@ -224,9 +224,7 @@ agent 不会重做已完成的工作
 插件从 harness token meter 读取真实用量写入账本
 ```
 
-代码地图不再写进 `AGENTS.md`：插件在工作区 `AGENTS.md` 内只维护一个**短指引块**
-（指向 `.dshwolf/OPENWOLF.md` / `cerebrum.md` / `anatomy.md`，你自己的内容从不被
-改动，相同内容绝不重写），与上游 OpenWolf 的做法一致；完整地图留在
+插件不写入 `AGENTS.md`：协议与状态由会话启动时的摘要推送给模型，完整地图留在
 `.dshwolf/anatomy.md` 与 `wolf_map` 工具里。
 
 ## 上下文管理
@@ -298,12 +296,10 @@ provider 上报合计）：
 | 组件 | 频次 | 大小 |
 | --- | --- | --- |
 | 会话摘要（+维护提醒） | 会话开始 | ≤ 1,500 tokens（可配） |
-| `AGENTS.md` 短指引块（`injectAgentsMd` 开启时） | 会话基线 | 几十 tokens（指针，不是地图） |
 | 10 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
 | 2 条技能目录条目 | 会话基线 | ≈ 100 tokens |
 
-一次性小任务可考虑 `digestEnabled: false` / `injectAgentsMd: false` /
-调小 `maxMapBytes`。
+一次性小任务可考虑 `digestEnabled: false` / 调小 `maxMapBytes`。
 
 ## 安全
 
@@ -346,7 +342,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
 | `dshwolf init [dir]` | 创建 `.dshwolf/`（幂等）；`--agent <profile>` 只提示对应的 `dsh plugin` 命令，不改 profile | 通常不需要——大脑首次使用时自动初始化 |
-| `dshwolf scan [dir]` | 重建项目索引、渲染 `anatomy.md`、注入 `AGENTS.md` | 在 harness 之外做了大改动（如 `git pull`）想立刻重建地图 |
+| `dshwolf scan [dir]` | 重建项目索引、渲染 `anatomy.md` | 在 harness 之外做了大改动（如 `git pull`）想立刻重建地图 |
 | `dshwolf scan --check [dir]` | 校验索引与文件系统一致（size/mtime + git HEAD） | CI 或会话前校验；漂移退出码 1 |
 | `dshwolf status [dir]` | 大脑健康：配置、扫描状态、账本、memory/buglog 计数 | "我的大脑健康吗？" |
 | `dshwolf report [dir]` | token 账本摘要：各会话实测 vs 估算 | 弄清楚 token 花在哪 |
@@ -436,7 +432,6 @@ cron 用的。
     maxFileBytes: 65536       # 超过此大小的文件只列不读
     maxFiles: 4000            # 每个工作区扫描文件数上限
     watch: true               # 防抖 watcher，文件变更自动重扫
-    injectAgentsMd: true      # 维护 AGENTS.md 短指引块
     useGitignore: true        # 遵循根目录 .gitignore
     symbols: true             # 提取顶层符号
     symbolBackend: auto       # auto | regex | lezer（CST 解析）

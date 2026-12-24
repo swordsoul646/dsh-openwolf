@@ -1,20 +1,12 @@
 /**
  * Rendering: turns a {@link CodeMap} into a compact Markdown map for model
- * context, and manages the short upstream-style pointer block inside `AGENTS.md`
- * (or another instruction file) that the harness preloads per session. The full
- * code map stays in `.dshwolf/anatomy.md` and is returned by `wolf_map`.
+ * context. The full code map stays in `.dshwolf/anatomy.md` and is returned by
+ * `wolf_map`.
  *
  * @module dsh-openwolf/render
  */
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import type { CodeMap } from './types.ts'
-
-/** Start marker of the managed block. */
-export const WOLF_BLOCK_START = '<!-- dsh-openwolf:start -->'
-/** End marker of the managed block. */
-export const WOLF_BLOCK_END = '<!-- dsh-openwolf:end -->'
 
 const MAX_SYMBOLS_INLINE = 6
 const MAX_FILES_PER_DIR = 60
@@ -68,60 +60,4 @@ export function renderMap(map: CodeMap, maxBytes: number): { text: string; trunc
     truncated = true
   }
   return { text, truncated }
-}
-
-/**
- * Short pointer block written to `AGENTS.md` (upstream OpenWolf's
- * agents-md-snippet pattern, adapted to `.dshwolf/`): the map itself stays in
- * `.dshwolf/anatomy.md` and is fetched on demand, so AGENTS.md stays small and
- * does not churn the repository on every rescan.
- */
-export const AGENTS_MD_SNIPPET = `# dsh-openwolf
-
-This project uses dsh-openwolf for context management. Read and follow .dshwolf/OPENWOLF.md at session start. Check .dshwolf/cerebrum.md before generating code. Grep .dshwolf/anatomy.md for a file's path before reading it (never read the whole index). Prefer the wolf_map and wolf_file tools for a compact view.`
-
-/** Render the short managed block for an instruction file. */
-export function renderSnippetBlock(): string {
-  return `${WOLF_BLOCK_START}\n${AGENTS_MD_SNIPPET}\n${WOLF_BLOCK_END}`
-}
-
-/** Locate the managed block in an instruction file's text, if present. */
-export function findBlock(fileText: string): { before: string; after: string } | null {
-  const start = fileText.indexOf(WOLF_BLOCK_START)
-  const end = fileText.indexOf(WOLF_BLOCK_END)
-  if (start === -1 || end === -1 || end < start) return null
-  return {
-    before: fileText.slice(0, start),
-    after: fileText.slice(end + WOLF_BLOCK_END.length).replace(/^\n/, ''),
-  }
-}
-
-/** Result of an {@link injectRawBlock} call. */
-export interface InjectResult {
-  /** Absolute path of the instruction file. */
-  path: string
-  /** True when the file was rewritten. */
-  changed: boolean
-  /** Bytes of the managed block after injection. */
-  blockBytes: number
-}
-
-/**
- * Replace (or append) a managed block inside an instruction file such as
- * `AGENTS.md`. The rest of the file is preserved verbatim. Returns
- * `changed: false` when the new block equals the current one.
- */
-export async function injectRawBlock(filePath: string, block: string): Promise<InjectResult> {
-  let existing = ''
-  try {
-    existing = await readFile(filePath, 'utf8')
-  } catch {
-    // Missing file: create it.
-  }
-  const found = findBlock(existing)
-  const next = found === null ? `${existing.trimEnd()}\n\n${block}\n` : `${found.before}${block}\n${found.after}`
-  if (next === existing) return { path: filePath, changed: false, blockBytes: block.length }
-  await mkdir(dirname(filePath), { recursive: true })
-  await writeFile(filePath, next, 'utf8')
-  return { path: filePath, changed: true, blockBytes: block.length }
 }

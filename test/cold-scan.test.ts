@@ -39,7 +39,7 @@ test('wolf_scan cold start verifies the durable index without a prior refresh', 
     const app = new Context()
     app.plugin(SystemPrompt)
     app.plugin(ToolRuntime)
-    app.plugin(openwolf, { watch: false, injectAgentsMd: false, skillsEnabled: false, digestEnabled: false })
+    app.plugin(openwolf, { watch: false, skillsEnabled: false, digestEnabled: false })
     let tools
     for (let i = 0; i < 200; i++) {
       tools = app.get('tools')
@@ -64,14 +64,14 @@ test('wolf_scan cold start verifies the durable index without a prior refresh', 
   }
 })
 
-test('wolf_refresh output stays lossless JSON when AGENTS.md injection is off', async () => {
+test('wolf_refresh output stays lossless JSON', async () => {
   const root = await mkdtemp(join(tmpdir(), 'openwolf-refresh-'))
   try {
     await writeFile(join(root, 'note.txt'), 'hello\n')
     const app = new Context()
     app.plugin(SystemPrompt)
     app.plugin(ToolRuntime)
-    app.plugin(openwolf, { watch: false, injectAgentsMd: false, skillsEnabled: false, digestEnabled: false })
+    app.plugin(openwolf, { watch: false, skillsEnabled: false, digestEnabled: false })
     let tools
     for (let i = 0; i < 200; i++) {
       tools = app.get('tools')
@@ -89,7 +89,7 @@ test('wolf_refresh output stays lossless JSON when AGENTS.md injection is off', 
     })
     assert.notEqual(result.isError, true)
     const value = result.value as Record<string, unknown>
-    assert.equal(value.injected, false)
+    assert.equal('injected' in value, false)
     assert.equal('agentsMd' in value, false)
     assert.ok(Object.values(value).every((v) => v !== undefined), 'no undefined-valued fields')
   } finally {

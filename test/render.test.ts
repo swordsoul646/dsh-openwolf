@@ -1,10 +1,10 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { scanCodebase } from '../src/scanner.ts'
-import { renderMap, renderSnippetBlock, injectRawBlock, findBlock, WOLF_BLOCK_START, WOLF_BLOCK_END } from '../src/render.ts'
+import { renderMap } from '../src/render.ts'
 import type { ScanOptions } from '../src/types.ts'
 
 const opts: ScanOptions = {
@@ -48,42 +48,4 @@ test('renderMap truncates at the byte budget', async () => {
   const { text, truncated } = renderMap(map, 128)
   assert.equal(truncated, true)
   assert.ok(text.length <= 128 + 64)
-})
-
-test('findBlock locates the managed block', () => {
-  const text = `head\n${WOLF_BLOCK_START}\nmap\n${WOLF_BLOCK_END}\ntail\n`
-  const found = findBlock(text)
-  assert.ok(found !== null)
-  assert.equal(found.before, 'head\n')
-  assert.equal(found.after, 'tail\n')
-  assert.equal(findBlock('no markers'), null)
-})
-
-test('renderSnippetBlock is a short pointer block pointing at .dshwolf/', () => {
-  const block = renderSnippetBlock()
-  assert.ok(block.startsWith(WOLF_BLOCK_START))
-  assert.ok(block.endsWith(WOLF_BLOCK_END))
-  assert.match(block, /\.dshwolf\/OPENWOLF\.md/)
-  assert.match(block, /\.dshwolf\/cerebrum\.md/)
-  assert.match(block, /\.dshwolf\/anatomy\.md/)
-  assert.ok(block.length < 1000, 'snippet stays small')
-})
-
-test('injectRawBlock writes the snippet block idempotently', async () => {
-  const file = join(root, 'SNIPPET-AGENTS.md')
-  const first = await injectRawBlock(file, renderSnippetBlock())
-  assert.equal(first.changed, true)
-  const text1 = await readFile(file, 'utf8')
-  assert.ok(text1.includes(WOLF_BLOCK_START))
-  assert.ok(text1.includes(WOLF_BLOCK_END))
-  assert.ok(text1.includes('.dshwolf/anatomy.md'))
-  const second = await injectRawBlock(file, renderSnippetBlock())
-  assert.equal(second.changed, false)
-  // Preserves surrounding content when the block is replaced.
-  await writeFile(file, `# Project\n\n${text1}\n\nCustom footer.\n`)
-  const updated = await injectRawBlock(file, renderSnippetBlock().replace('session start', 'session start (updated)'))
-  assert.equal(updated.changed, true)
-  const afterText = await readFile(file, 'utf8')
-  assert.ok(afterText.startsWith('# Project\n\n'))
-  assert.ok(afterText.endsWith('\n\nCustom footer.\n'))
 })

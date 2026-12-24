@@ -17,11 +17,6 @@ promoted to `latest` when verified. Version history follows
   `except`) and `workspaces`: in an out-of-scope workspace `wolf_*` tools refuse
   to run and the digest, read/write interception, watcher and auto-rescan skip
   it — no `.dshwolf/` is created there.
-- **AGENTS.md only receives the upstream-style pointer.** The managed block in
-  `AGENTS.md` is now a short pointer snippet (pointing at
-  `.dshwolf/OPENWOLF.md`, `cerebrum.md`, `anatomy.md`) and nothing else; the
-  full code map is no longer written into `AGENTS.md` and stays in
-  `.dshwolf/anatomy.md` and the `wolf_map` tool.
 - **`.dshwolf/.gitignore`.** The lazily created brain writes its own `.gitignore`
   (when absent) so the workspace does not gain untracked brain files.
 - **OpenWolf 2.5.3 alignment for the applicable DSH behaviors.** The fork now
@@ -74,6 +69,11 @@ promoted to `latest` when verified. Version history follows
 
 ### Changed
 
+- **AGENTS.md injection removed.** The plugin no longer reads or writes
+  `AGENTS.md` (neither the map nor the pointer block), and the
+  `injectAgentsMd` / `agentsMdFile` config fields are gone. The session-start
+  digest already delivers the operating protocol and state index, so the
+  pointer was redundant; existing `AGENTS.md` files are left untouched.
 - **Single source for the duplicated knobs.** `sessionDigestBudgetTokens`,
   `rescanIntervalHours`, and `symbolThresholdTokens` now live only in the plugin
   settings (the settings panel); their old keys in `.dshwolf/config.json` are no

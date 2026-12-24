@@ -42,7 +42,7 @@ test('workspace scope config is served through volatile fields', async () => {
   const app = new Context()
   app.plugin(SystemPrompt)
   app.plugin(ToolRuntime)
-  app.plugin(openwolf, { watch: false, injectAgentsMd: false, skillsEnabled: false, digestEnabled: false, workspaceMode: 'only', workspaces: ['/not/this/workspace'] })
+  app.plugin(openwolf, { watch: false, skillsEnabled: false, digestEnabled: false, workspaceMode: 'only', workspaces: ['/not/this/workspace'] })
   let tools: any
   for (let i = 0; i < 200; i++) {
     tools = app.get('tools')

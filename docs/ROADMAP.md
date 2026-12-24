@@ -15,7 +15,7 @@ verification runs (unit/integration/headless):
 | B | Watcher can keep the process alive after a one-shot task | headless profile run did not exit; chokidar `FSWatcher` has no `unref()` |
 | C | Regex symbol extraction misses nested/unusual declarations | `symbols.ts` heuristic table, 9 language families |
 | D | Root-level `.gitignore` only; no nested files, no exact git semantics | `ignore.ts` loads a single root file |
-| E | Single instruction file | `agentsMdFile: string` |
+| E | ~~Single instruction file~~ dropped: `AGENTS.md` injection was removed | — |
 | F | Maps truncate from the head, so deep repos lose the file list first | `renderMap` slices `text.slice(0, maxBytes)` |
 | G | No UI cards / no background scanning for huge repos | tools have no `presentCall`/`presentResult`; scans block a tool call |
 
@@ -141,11 +141,10 @@ of objects under a new field name to avoid breaking the schema — see §6).
 - The built-in matcher additionally implements: escaped `\#`/`\!`, trailing
   spaces handling, and `**` mid-pattern cases that v0.1 approximated.
 
-### 3.5 Multiple instruction files (fix E)
+### 3.5 Multiple instruction files (fix E) — dropped
 
-`agentsMdFile: string` → `agentsMdFiles: string[]` (default `['AGENTS.md']`).
-`agentsMdFile` stays as a deprecated alias for the first element. Injection is
-idempotent per file; a file missing the markers gets the block appended once.
+`AGENTS.md` injection was removed in 0.11.0; the session-start digest is the
+only context channel and no instruction files are written.
 
 ### 3.6 Smarter truncation (fix F)
 
@@ -187,8 +186,6 @@ Following the `adding-a-tool.md` contract:
 
 | Field | v0.1 | v0.2 | Default |
 | --- | --- | --- | --- |
-| `agentsMdFile` | `string` | deprecated alias | — |
-| `agentsMdFiles` | — | `string[]` | `['AGENTS.md']` |
 | `watch` | `boolean` | `'off' \| 'on-demand' \| 'always'` | `'on-demand'` |
 | `symbolBackend` | — | `'auto' \| 'regex' \| 'lezer'` | `'auto'` |
 | `useGitignore` | `boolean` | `'auto' \| 'local' \| 'git'` | `'auto'` |

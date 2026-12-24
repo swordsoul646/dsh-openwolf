@@ -289,8 +289,8 @@ upstream OpenWolf CLI for Claude Code / Codex / OpenCode and other agents.
 It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
 
 1. **Anatomy first** — before reading a whole file, consult \`.dshwolf/anatomy.md\`
-   (or the injected code map): description, token estimate, symbols with line
-   ranges. Read large files with offset/limit.
+   with the \`wolf_file\` tool (or \`wolf_map\` for the workspace map): description,
+   token estimate, symbols with line ranges. Read large files with offset/limit.
 2. **Keep STATUS current** — end each phase by updating \`.dshwolf/STATUS.md\`
    (the \`## 🚀 Next phase\` section is picked up by the session digest).
 3. **Log bugs** — when you find or fix a bug, record it in

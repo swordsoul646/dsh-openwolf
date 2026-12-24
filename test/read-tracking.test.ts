@@ -16,7 +16,6 @@ async function mount(root: string, duplicateReadMode: 'warn' | 'deny' | 'off') {
   app.plugin(ToolRuntime)
   app.plugin(openwolf, {
     watch: false,
-    injectAgentsMd: false,
     skillsEnabled: false,
     digestEnabled: false,
     interceptReads: true,

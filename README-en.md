@@ -193,10 +193,9 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 **Nothing needs manual setup** — the plugin initializes the brain lazily on
 its first use in a workspace and rescans automatically:
 
-- **First contact**: the first `wolf_*` tool call (or the first session with
-  `injectAgentsMd`) creates `.dshwolf/` (with its `.gitignore`), scans the
-  workspace once, and writes the upstream-style short pointer into `AGENTS.md`.
-  No `init` step required.
+- **First contact**: the first `wolf_*` tool call (or the first session digest
+  injection) creates `.dshwolf/` (with its `.gitignore`); the first `wolf_map` /
+  `wolf_refresh` scans the workspace. No `init` step required.
 - **Auto-refresh**: a debounced watcher rescans on file changes; `write`/`edit`
   results re-analyze the single changed file immediately, so the map and
   `anatomy.md` stay fresh while you work.
@@ -252,10 +251,8 @@ The plugin reads the real token usage from the harness token meter into
 the ledger
 ```
 
-The code map is not written into `AGENTS.md`: the plugin maintains only a
-**short pointer block** there (pointing at `.dshwolf/OPENWOLF.md` /
-`cerebrum.md` / `anatomy.md`; your own content is never touched, an identical
-block is never rewritten), matching upstream OpenWolf. The full map stays in
+The plugin does not write `AGENTS.md`: the protocol and state are delivered to
+the model by the session-start digest, and the full map stays in
 `.dshwolf/anatomy.md` and the `wolf_map` tool.
 
 ## Context Management
@@ -337,12 +334,11 @@ What the plugin adds per session:
 | Component | Per | Size |
 | --- | --- | --- |
 | Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
-| `AGENTS.md` pointer block (when `injectAgentsMd`) | session baseline | a few dozen tokens (a pointer, not the map) |
 | 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
 | 2 skill catalog entries | session baseline | ≈ 100 tokens |
 
-For one-shot tiny tasks, consider `digestEnabled: false` /
-`injectAgentsMd: false` / a smaller `maxMapBytes`.
+For one-shot tiny tasks, consider `digestEnabled: false` / a smaller
+`maxMapBytes`.
 
 ## Security
 
@@ -393,7 +389,7 @@ They are grouped by what you are trying to do:
 | Command | What it does | When to use it |
 |---|---|---|
 | `dshwolf init [dir]` | Create `.dshwolf/` (idempotent); `--agent <profile>` only prints the matching `dsh plugin` command and does not edit profiles | Usually unnecessary — the brain initializes itself on first use |
-| `dshwolf scan [dir]` | Rebuild the project index, render `anatomy.md`, inject `AGENTS.md` | After a big change outside the harness (e.g. `git pull`) when you want the map rebuilt now |
+| `dshwolf scan [dir]` | Rebuild the project index and render `anatomy.md` | After a big change outside the harness (e.g. `git pull`) when you want the map rebuilt now |
 | `dshwolf scan --check [dir]` | Verify the index matches the filesystem (size/mtime + git HEAD) | CI or pre-session verification; exits 1 on drift |
 | `dshwolf status [dir]` | Brain health: config, scan state, ledger, memory/buglog counts | "Is my brain healthy?" |
 | `dshwolf report [dir]` | Token ledger summary: measured vs estimated per session | Understanding where tokens went |
@@ -487,7 +483,6 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     maxFileBytes: 65536       # files larger than this are listed, not opened
     maxFiles: 4000            # hard cap on scanned files per workspace
     watch: true               # debounced watcher rescans on file changes
-    injectAgentsMd: true      # maintain the short pointer block in AGENTS.md
     useGitignore: true        # honor the root .gitignore
     symbols: true             # extract top-level symbols
     symbolBackend: auto       # auto | regex | lezer (CST parsing)

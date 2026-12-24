@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
@@ -16,7 +16,6 @@ async function mount(root: string, config: Record<string, unknown>) {
   app.plugin(ToolRuntime)
   app.plugin(openwolf, {
     watch: false,
-    injectAgentsMd: false,
     skillsEnabled: false,
     ...config,
   })
@@ -142,6 +141,30 @@ test('session digest injection is recorded in the token ledger', async () => {
     const ledger = await brain.readLedger()
     assert.ok((ledger.lifetime.injected_by_source?.session_digest ?? 0) > 0)
     assert.ok((ledger.sessions.find((s) => s.session_id === 'accounted-agent')?.injected_tokens ?? 0) > 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('plugin works without an AGENTS.md pointer: digest and brain bootstrap on session start', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-no-pointer-'))
+  try {
+    const { app, tools } = await mount(root, { digestEnabled: true })
+    const injected: unknown[] = []
+    const agent = {
+      id: 'no-pointer-agent',
+      session: { id: 'no-pointer-agent', header: { cwd: root, version: 4 } },
+      options: { model: 'deepseek-flash' },
+      inject(message: unknown) { injected.push(message) },
+    }
+    await app.serial('agent/created', { agent, source: 'startup' })
+    const text = JSON.stringify(injected)
+    assert.match(text, /<openwolf-protocol>/)
+    assert.match(text, /dsh-openwolf Operating Protocol/)
+    await stat(join(root, '.dshwolf/OPENWOLF.md'))
+    await assert.rejects(stat(join(root, 'AGENTS.md')))
+    const mapResult = await call(tools, 'wolf_map', {}, agent)
+    assert.notEqual(mapResult.isError, true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

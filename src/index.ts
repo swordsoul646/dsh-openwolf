@@ -34,7 +34,7 @@ import {
   scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
   DEFAULT_IGNORE_PATTERNS,
 } from './scanner.ts'
-import { injectRawBlock, renderMap, renderSnippetBlock } from './render.ts'
+import { renderMap } from './render.ts'
 import {
   WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens,
   DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SYMBOL_THRESHOLD_TOKENS,
@@ -65,10 +65,6 @@ export interface Config {
   maxFiles: number
   /** Watch the workspace and refresh the map on changes. */
   watch: boolean
-  /** Maintain the managed pointer block inside the instruction file. */
-  injectAgentsMd: boolean
-  /** Instruction file that receives the managed block (`AGENTS.md` or `CLAUDE.md`). */
-  agentsMdFile: string
   /** Honor the workspace root `.gitignore`. */
   useGitignore: boolean
   /** Extra ignore patterns (gitignore-lite syntax). */
@@ -138,8 +134,6 @@ export const Config: Schema<any, any> = Schema.object({
   maxFileBytes: Schema.number().min(1024).max(1 << 24).default(65536).volatile(),
   maxFiles: Schema.number().min(1).max(100000).default(4000).volatile(),
   watch: Schema.boolean().default(true).volatile(),
-  injectAgentsMd: Schema.boolean().default(true).volatile(),
-  agentsMdFile: Schema.string().default('AGENTS.md').volatile(),
   useGitignore: Schema.boolean().default(true).volatile(),
   ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]).volatile(),
   hidden: Schema.boolean().default(false).volatile(),
@@ -199,9 +193,9 @@ function scanOptionsOf(config: Config): ScanOptions {
     symbolBackend: config.symbolBackend,
     symbolThresholdTokens: config.symbolThresholdTokens,
     hidden: config.hidden,
-    // The instruction file carries the managed pointer block and the brain dir is
-    // infrastructure — both stay out of the map.
-    extraIgnore: [...config.ignore, config.agentsMdFile, config.brainDir],
+    // The instruction file and the brain dir are infrastructure — both stay
+    // out of the map.
+    extraIgnore: [...config.ignore, 'AGENTS.md', config.brainDir],
     useGitignore: config.useGitignore,
     sortBy: config.sortBy,
   }
@@ -314,8 +308,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     return brain
   }
 
-  /** Refresh the cached map for a root, pin scan state, then re-inject AGENTS.md. */
-  const refresh = async (root: string): Promise<{ map: CodeMap; injected: boolean; agentsMd: string | null; injectedBytes: number }> => {
+  /** Refresh the cached map for a root and pin the scan state. */
+  const refresh = async (root: string): Promise<CodeMap> => {
     const scanned = await scanCodebase(root, optsOf())
     const brain = await brainOf(root)
     const partial = scanned.truncated || scanned.skippedFiles > 0
@@ -341,17 +335,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       // Persist the durable per-file index for incremental restarts (B1).
       await brain.writeAnatomyIndex(map)
     }
-    let injected = false
-    let agentsMd: string | null = null
-    let injectedBytes = 0
-    if (config.injectAgentsMd) {
-      const instructionFile = `${root}/${config.agentsMdFile}`
-      const result = await injectRawBlock(instructionFile, renderSnippetBlock())
-      injected = result.changed
-      agentsMd = result.path
-      injectedBytes = result.blockBytes
-    }
-    return { map, injected, agentsMd, injectedBytes }
+    return map
   }
 
   /** Return the current map, scanning on first access or when forced. */
@@ -373,8 +357,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         }
       }
     }
-    const { map } = await refresh(root)
-    return map
+    return refresh(root)
   }
 
   /** Find a file entry in the cached map, or null. */
@@ -1101,7 +1084,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   ctx.tools.register(defineTool({
     name: 'wolf_refresh',
     description:
-      'Force a rescan of the current workspace, pin the scan state (git HEAD + timestamp), and re-inject the code map into AGENTS.md. Use after large structural changes or when warned that anatomy may be stale.',
+      'Force a rescan of the current workspace and pin the scan state (git HEAD + timestamp). Use after large structural changes or when warned that anatomy may be stale.',
     parameters: {},
     output: {
       schema: {
@@ -1112,9 +1095,6 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           totalFiles: { type: 'number', required: true },
           totalLines: { type: 'number', required: true },
           truncated: { type: 'boolean', required: true },
-          injected: { type: 'boolean', required: true },
-          agentsMd: { type: 'string' },
-          injectedBytes: { type: 'number' },
         },
       },
       render: (_args, value) => [
@@ -1123,7 +1103,6 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           text: [
             `rescanned ${value.root}`,
             `${value.totalFiles} files · ${value.totalLines} lines${value.truncated ? ' (truncated)' : ''}`,
-            value.injected ? `re-injected code map into ${value.agentsMd ?? 'AGENTS.md'}` : 'code map already current',
           ].join('\n'),
         },
       ],
@@ -1132,15 +1111,12 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       const root = resolveWorkspace(exec)
       assertWorkspaceEnabled(root)
       ensureWatcher(root)
-      const { map, injected, agentsMd, injectedBytes } = await refresh(root)
+      const map = await refresh(root)
       return {
         root,
         totalFiles: map.totalFiles,
         totalLines: map.totalLines,
         truncated: map.truncated,
-        injected,
-        ...(agentsMd !== null ? { agentsMd } : {}),
-        injectedBytes,
       }
     },
   }))

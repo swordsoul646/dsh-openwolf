@@ -8,7 +8,6 @@
 import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS } from '../lib/brain.js'
 import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
 import { findEntries, buildFocusedMap } from '../lib/query.js'
-import { injectRawBlock, renderSnippetBlock } from '../lib/render.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
 import { startDashboard } from '../lib/dashboard.js'
 import { parseCron, dueTasks, nextMinuteDelay } from '../lib/cron.js'
@@ -94,7 +93,7 @@ const USAGE = `usage: dshwolf <command> [args]
 
   Brain lifecycle
     dshwolf init [dir]            initialize .dshwolf/ brain
-    dshwolf scan [dir]            rescan + pin state + render anatomy.md + inject AGENTS.md
+    dshwolf scan [dir]            rescan + pin state + render anatomy.md
     dshwolf scan --check [dir]    verify index vs filesystem (CI-friendly; exit 1 on drift)
     dshwolf status [dir]          brain health: config, scan state, ledger, memory/buglog
     dshwolf report [dir]          token ledger summary
@@ -541,8 +540,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
         await brain.syncAnatomy(map)
         await brain.writeAnatomyIndex(map)
-        const injected = await injectRawBlock(join(dir, 'AGENTS.md'), renderSnippetBlock())
-        io.out(`scanned ${map.totalFiles} files · ${map.totalLines} lines${injected.changed ? ' · AGENTS.md updated' : ''}`)
+        io.out(`scanned ${map.totalFiles} files · ${map.totalLines} lines`)
         return 0
       }
       // --check: compare the persisted manifest against the filesystem.
