@@ -153,8 +153,11 @@ dshwolf harness add web                   # 显式接线 + 安装到某个 profi
 | `buglog.json` | bug 修复记忆，可搜索，防止重新排查 |
 | `token-ledger.json` | 实测 token 用量，按会话与 agent 统计 |
 | `hooks/` | 会话状态、扫描状态（git HEAD 钉住）、压缩前快照 |
+| `hooks/sessions/` | 每个会话独立的状态文件（范围读、重复读、预算告警） |
 | `config.json` | 配置，包括会话摘要预算 |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
+| `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
+| `archive/` | `memory archive` 归档的旧记忆行 |
 
 > **为什么用 `.dshwolf/` 而不是 `.wolf/`？** 原版
 > [OpenWolf](https://github.com/cytostack/openwolf)（面向 Claude Code /
@@ -177,8 +180,9 @@ dshwolf harness add web                   # 显式接线 + 安装到某个 profi
   单独执行 init。
 - **自动刷新**：防抖 watcher 在文件变更时重扫；`write`/`edit` 结果立即
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
-- **会话开始摘要**：每个新会话注入预算封顶的摘要（STATUS 🚀 / Do-Not-Repeat /
-  最近 bugs / anatomy 指针），扫描过旧或 git HEAD 移动时给出陈旧警告。
+- **会话开始摘要**：每个新会话注入预算封顶的渐进摘要（状态文件索引、真正填写的
+  STATUS、top 3 Do-Not-Repeat、`always: true` 文件与 OPENWOLF.md 协议内容）；
+  扫描新鲜度由 `wolf_scan` 报告。
 
 想要显式控制时，一切都是一条命令（会话内也有对应工具）：
 
@@ -347,6 +351,10 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | `dshwolf scan --check [dir]` | 校验索引与文件系统一致（size/mtime + git HEAD） | CI 或会话前校验；漂移退出码 1 |
 | `dshwolf status [dir]` | 大脑健康：配置、扫描状态、账本、memory/buglog 计数 | "我的大脑健康吗？" |
 | `dshwolf report [dir]` | token 账本摘要：各会话实测 vs 估算 | 弄清楚 token 花在哪 |
+| `dshwolf usage report [--json]` | 按 agent 汇总实测用量与注入开销 | 查看用量分布 |
+| `dshwolf find <query>` / `dshwolf find --file <path>` | 按路径/符号/摘要搜索索引（PageRank 加权），或看单文件摘要与符号签名 | 找文件、找符号、看文件摘要 |
+| `dshwolf map [--focus=<terms>] [--budget=N]` | 预算内的聚焦项目总览 | 大仓库快速定位重要文件 |
+| `dshwolf bench [dir]` | 本地零模型成本索引基准（全量扫描 + 增量刷新） | 测量扫描/刷新耗时 |
 | `dshwolf import-openwolf [dir]` | 把已有 OpenWolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 OpenWolf 大脑的项目迁移到 dsh-openwolf |
 
 **harness 接线**（方式 2 独立安装后）
@@ -361,6 +369,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
 | `dshwolf bug search <term>` | 搜索 `.dshwolf/buglog.json` | 重新排查可能已修复的问题之前 |
+| `dshwolf memory archive [--days=N] [dir]` | 把超过 N 天的 memory 行移入 `.dshwolf/archive/`，保留最新 20 行并留下恢复指针 | 记忆日志过长时 |
 | `dshwolf register [dir]` | 把工作区加进全局项目注册表 | 让 `dshwolf update` 覆盖你所有项目 |
 | `dshwolf unregister [dir]` | 从注册表移除 | 清理 |
 | `dshwolf update` | 备份 + 重扫所有已注册工作区 | 一次性刷新所有已索引项目 |
@@ -378,8 +387,10 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 |---|---|---|
 | `dshwolf cron add <name> '<expr>' <scan\|check> [dir]` | 定时零 token 任务（cron 语法、`@daily` 等） | 无人值守刷新：如每晚 `scan` |
 | `dshwolf cron list [dir]` / `dshwolf cron run <id>` / `dshwolf cron remove <id>` | 管理定时任务 | 查看或手动触发任务 |
+| `dshwolf cron enable <id>` / `dshwolf cron disable <id>` | 启用或停用任务 | 临时暂停维护任务 |
 | `dshwolf dashboard [dir]` | 前台运行 Web 仪表盘（`--port` / `--token` / `--token-file`） | 实时查看 token / 上下文 / anatomy |
 | `dshwolf daemon start [dir]` / `dshwolf daemon stop` | 后台守护：仪表盘 + cron 调度 | 不占用终端地常驻仪表盘与定时任务 |
+| `dshwolf daemon status [dir]` | 报告本项目 daemon 是否在运行 | 确认守护进程状态 |
 
 所有命令也以工具形式出现在会话里（`wolf_map`、`wolf_file`、`wolf_refresh`、
 `wolf_scan`、`wolf_init`、`wolf_status`、`wolf_learn`、`wolf_bug`、
@@ -394,14 +405,14 @@ cron 用的。
 ## 环境要求
 
 - Node.js **>= 20.19.0**（`engines.node`）
-- DeepSeek Harness **>= 0.1.0-rc.6 < 0.3.0**（`engines.dsh`）
+- DeepSeek Harness **^0.4.0-alpha.1**（`engines.dsh`）
 - 运行时用到的宿主包（`peerDependencies`）：
   `@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、
   `@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`
 - 任意 DeepSeek Harness profile（`web`、`headless`、…）
 - Windows、macOS 或 Linux
 
-已在 DSH `0.2.0-rc.2`（dsh-desktop 0.11.0）+ cordis `4.0.4` 上验证。
+已在 DSH `0.4.0-alpha.1` 上验证加载（`wolf_*` 工具与技能均正常注册）。
 
 > 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准 —— 插件市场按它们
 > 判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际
@@ -428,9 +439,14 @@ cron 用的。
     symbolThresholdTokens: 500        # 超过此 token 数的文件给符号行号提示
     digestEnabled: true       # 会话开始时注入会话摘要
     interceptReads: true      # 重复读警告 + anatomy 提示
+    duplicateReadMode: warn   # warn | deny（读取前拦截）| off
     interceptWrites: true     # 动作日志 + 单文件索引刷新
     compactionSurvival: true  # 压缩快照 + 恢复摘要
     skillsEnabled: true       # 注册 wolf-security-audit + wolf-reframe
+    reinjectionInterval: 25   # 每 N 次工具调用再注入 top Do-Not-Repeat（0 = 关）
+    bashOutputMode: on        # off | suggest | on（test/build 默认仅建议）
+    bashOutputThresholdTokens: 2000
+    bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # 每 N 分钟自动重扫缓存根（0 = 关）
 ```
 
@@ -448,8 +464,16 @@ cron 用的。
 - **dashboard 是零依赖服务器渲染单页**（面板子集），非 React SPA。
 - **仅根级 `.gitignore`** —— 暂不支持嵌套 `.gitignore` 与 `git check-ignore`
   的精确语义。
-- **读提示随结果到达** —— `tools/post-execute` 把提示附加在结果上下文上
-  （DSH 目前没有读前拦截缝）。
+- **读提示随结果到达** —— `tools/post-execute` 把提示附加在结果上下文上；
+  `duplicateReadMode: deny` 通过 `tools/pre-execute` 在读取前拦截。
+- **导入图是启发式的** —— `find` / `map` 基于 import 解析 + PageRank，不解析
+  tsconfig paths、Node package 解析或 Ruby/PHP 导入。
+- **buglog FTS** 在 Node 22.5+ 使用 `node:sqlite`，旧版本回退到子串匹配；
+  SQLite unicode61 对中文整段分词不理想，无命中时同样回退子串匹配。
+- **Bash 治理** 覆盖 `bash` 与 `winbash`（不处理 `pwsh` 语法）；测试/构建输出默认
+  只建议不替换，原文只在缓存写入成功后给出指针。
+- **OPENWOLF.md 直接注入** —— 不设受保护信任区（protected trust store）门控；
+  在 Windows/普通权限下也不会静默变成空块。
 - **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话跳过摘要（历史
   完整，与原版 resume 行为一致）。
 - 发现问题？[提交 issue](https://github.com/hawk2048/dsh-openwolf/issues)。

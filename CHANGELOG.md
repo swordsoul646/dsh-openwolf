@@ -5,6 +5,64 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Added
+
+- **OpenWolf 2.5.3 alignment for the applicable DSH behaviors.** The fork now
+  covers the P0/P1/P2 items from `docs/OPENWOLF-2.5.3-GAP.md`, with DSH-native
+  implementations and independent MIT code:
+  - Reliability: deep-merged config defaults, per-session state files with
+    lock-backed updates, ranged-read awareness, `duplicateReadMode`
+    (`warn`/`deny`/`off`), normalized buglogs, broader scanner exclusions,
+    partial-scan index preservation, realpath path containment, verified daemon
+    PID records, and repaired token-file permissions.
+  - Context quality: progressive-disclosure digest (state index, filled STATUS,
+    top 3 Do-Not-Repeat, frontmatter `always: true`), direct `OPENWOLF.md`
+    protocol injection without a protected-trust-store gate, instruction
+    re-injection, state-file budgets, brain self-read governance, and
+    per-source injection accounting with dashboard overhead reporting.
+  - Capabilities: import-graph PageRank, `find` / `find --file`,
+    `map --focus --budget`, content-hash Merkle roots/freshness helpers,
+    SQLite FTS buglog search with fallback, Bash/`winbash` output governance
+    with original caches, symbol signatures, a `wolf-handoff` skill, and the
+    `find`, `map`, `usage report`, `memory archive`, `bench`,
+    `cron enable/disable`, and `daemon status` CLI commands.
+
+### Fixed
+
+- **Session digest is injected again on DSH >= 0.4.** Current DSH no longer
+  emits `agent/session-start` (the event is absent from the running catalog);
+  the lifecycle event is `agent/created`, which is serial and awaited with the
+  same `source` payload. The handler now listens to both events, accepts the
+  newer `agent/created` payload, and digests each agent once through a
+  `WeakSet`, so older releases keep their `agent/session-start` path.
+
+- **Non-ASCII files no longer report permanent size drift (#1/#3).** The
+  scanner recorded `text.length` (UTF-16 characters) while `wolf_scan` and the
+  incremental rescan compared it with `stat().size` (bytes). Text entries now
+  store the on-disk byte size, and file/symbol token estimates use UTF-8 byte
+  lengths so CJK files are not undercounted.
+
+- **The dashboard client script is parseable again (#2).** Literal `\n` and
+  `\d` sequences inside the `dashboardHtml()` template literal were evaluated
+  on the server, corrupting the activity parser and date regex; the served
+  script now keeps the escapes.
+
+- **`wolf_scan` cold starts verify the durable index (#4).** With no in-memory
+  map, the tool now reads `.dshwolf/anatomy-index.json` in read-only mode
+  instead of failing with "no index cached"; it neither requires a prior
+  `wolf_refresh` nor creates brain files.
+
+### Changed (host contract)
+
+- **`engines.dsh` is now `^0.4.0-alpha.1`.** The previous
+  `>=0.1.0-rc.6 <0.3.0` range stopped matching DSH 0.3.0 and later, so the host
+  skipped the bundle with `incompatible-version` before any plugin code ran.
+  The declaration now matches the DSH 0.4.0-alpha.1 release line the plugin is
+  verified on; `engines.dsh`, when present, alone decides compatibility (the
+  `peerDependencies` rows are unchanged and ignored for that check).
+
 ## [0.10.2] — 2026-10-08
 
 ### Fixed

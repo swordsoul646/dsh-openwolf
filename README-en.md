@@ -171,8 +171,11 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 | `buglog.json` | Bug fix memory, searchable, prevents rediscovery |
 | `token-ledger.json` | Measured token usage, per session and per agent |
 | `hooks/` | Session state, scan state (git HEAD pin), precompact snapshots |
+| `hooks/sessions/` | Per-session state files (ranged reads, duplicate reads, budget warnings) |
 | `config.json` | Configuration, including the session-digest budget |
 | `OPENWOLF.md` | The operating protocol your agents follow |
+| `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
+| `archive/` | Old memory rows moved by `memory archive` |
 
 > **Why `.dshwolf/` and not `.wolf/`?** The original
 > [OpenWolf](https://github.com/cytostack/openwolf) (for Claude Code / Codex /
@@ -195,9 +198,10 @@ its first use in a workspace and rescans automatically:
 - **Auto-refresh**: a debounced watcher rescans on file changes; `write`/`edit`
   results re-analyze the single changed file immediately, so the map and
   `anatomy.md` stay fresh while you work.
-- **Session-start digest**: every new session gets a budget-capped digest
-  (STATUS 🚀 / Do-Not-Repeat / recent bugs / anatomy pointer) plus a
-  staleness warning when the scan is old or the git HEAD moved.
+- **Session-start digest**: every new session gets a budget-capped progressive
+  digest (state-file index, filled STATUS, top 3 Do-Not-Repeat rules,
+  `always: true` files, and the OPENWOLF.md protocol); scan freshness is
+  reported by `wolf_scan`.
 
 When you do want explicit control, everything is one command (also available
 as tools inside a session):
@@ -390,6 +394,10 @@ They are grouped by what you are trying to do:
 | `dshwolf scan --check [dir]` | Verify the index matches the filesystem (size/mtime + git HEAD) | CI or pre-session verification; exits 1 on drift |
 | `dshwolf status [dir]` | Brain health: config, scan state, ledger, memory/buglog counts | "Is my brain healthy?" |
 | `dshwolf report [dir]` | Token ledger summary: measured vs estimated per session | Understanding where tokens went |
+| `dshwolf usage report [--json]` | Summarize measured usage and injection overhead by agent | See usage distribution |
+| `dshwolf find <query>` / `dshwolf find --file <path>` | Search the index by path/symbol/summary (PageRank weighted), or show one file's summary and symbol signatures | Find files or symbols |
+| `dshwolf map [--focus=<terms>] [--budget=N]` | Focused, token-budgeted project overview | Locate important files in a large repo |
+| `dshwolf bench [dir]` | Local zero-model-cost index benchmark (full scan + incremental refresh) | Measure scan/refresh time |
 
 **Harness wiring** (after a Way 2 standalone install)
 
@@ -403,6 +411,7 @@ They are grouped by what you are trying to do:
 | Command | What it does | When to use it |
 |---|---|---|
 | `dshwolf bug search <term>` | Search `.dshwolf/buglog.json` | Before re-debugging something that may already be fixed |
+| `dshwolf memory archive [--days=N] [dir]` | Move older memory rows into `.dshwolf/archive/`, keeping the latest 20 and a restore pointer | When the memory log grows long |
 | `dshwolf register [dir]` | Add the workspace to the global project registry | Enables `dshwolf update` across all your projects |
 | `dshwolf unregister [dir]` | Remove it from the registry | Cleanup |
 | `dshwolf update` | Backup + rescan every registered workspace | Refresh all indexed projects at once |
@@ -420,8 +429,10 @@ They are grouped by what you are trying to do:
 |---|---|---|
 | `dshwolf cron add <name> '<expr>' <scan\|check> [dir]` | Schedule a zero-token task (cron syntax, `@daily` etc.) | Unattended refreshes: e.g. nightly `scan` |
 | `dshwolf cron list [dir]` / `dshwolf cron run <id>` / `dshwolf cron remove <id>` | Manage scheduled tasks | Inspect or trigger tasks by hand |
+| `dshwolf cron enable <id>` / `dshwolf cron disable <id>` | Enable or pause a task | Temporarily pause maintenance |
 | `dshwolf dashboard [dir]` | Serve the web dashboard in the foreground (`--port`, `--token`, `--token-file`) | Live overview of tokens / context / anatomy |
 | `dshwolf daemon start [dir]` / `dshwolf daemon stop` | Run dashboard + cron scheduler as a background daemon | Keep the dashboard and scheduled tasks running without a terminal |
+| `dshwolf daemon status [dir]` | Report whether this project's daemon is running | Check daemon status |
 
 Every command also exists as a session tool (`wolf_map`, `wolf_file`,
 `wolf_refresh`, `wolf_scan`, `wolf_init`, `wolf_status`, `wolf_learn`,
@@ -437,14 +448,14 @@ old `wolf` name still works as an alias.
 ## Requirements
 
 - Node.js **>= 20.19.0** (`engines.node`)
-- DeepSeek Harness **>= 0.1.0-rc.6 < 0.3.0** (`engines.dsh`)
+- DeepSeek Harness **^0.4.0-alpha.1** (`engines.dsh`)
 - Host packages used at runtime (`peerDependencies`): `@deepseek-ai/dsh-tools`,
   `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session`
   at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`
 - A DeepSeek Harness profile (any: `web`, `headless`, …)
 - Windows, macOS, or Linux
 
-Verified on DSH `0.2.0-rc.2` (dsh-desktop 0.11.0) with cordis `4.0.4`.
+Verified to load on DSH `0.4.0-alpha.1` (the `wolf_*` tools and skills register).
 
 > The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is
 > what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer
@@ -472,9 +483,14 @@ Override any option in your profile's `cordis.patch.yml` (row id `openwolf`):
     symbolThresholdTokens: 500        # files above this get symbol line-range hints
     digestEnabled: true       # inject the session digest on session start
     interceptReads: true      # repeated-read warnings + anatomy hints
+    duplicateReadMode: warn   # warn | deny (block before read) | off
     interceptWrites: true     # action log + single-file index refresh
     compactionSurvival: true  # snapshot + restore digest on compaction
     skillsEnabled: true       # register wolf-security-audit + wolf-reframe
+    reinjectionInterval: 25   # re-inject top Do-Not-Repeat every N tool calls (0 = off)
+    bashOutputMode: on        # off | suggest | on (test/build are advisory by default)
+    bashOutputThresholdTokens: 2000
+    bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # auto-rescan cached roots every N minutes (0 = off)
 ```
 
@@ -496,7 +512,18 @@ own defaults.
 - **Root-level `.gitignore` only** — nested `.gitignore` files and
   `git check-ignore` exactness are not supported yet.
 - **Read hints ride the result** — `tools/post-execute` attaches hints as
-  result context (DSH has no pre-read seam yet).
+  result context; `duplicateReadMode: deny` uses `tools/pre-execute` to block
+  before the read runs.
+- **Import graphs are heuristic** — `find` / `map` use import parsing +
+  PageRank without tsconfig paths, Node package resolution, or Ruby/PHP imports.
+- **Buglog FTS** uses `node:sqlite` on Node 22.5+ and falls back to substring
+  matching on older versions; SQLite unicode61 tokenization is imperfect for
+  CJK, which also falls back to substring matching.
+- **Bash governance** covers `bash` and `winbash` (not PowerShell syntax);
+  test/build output is advisory by default, and an original cache pointer is
+  emitted only after the cache write succeeds.
+- **OPENWOLF.md is injected directly** — there is no protected trust-store
+  gate, so Windows/non-root installs cannot silently receive an empty block.
 - **Digest injection depends on the agent lifecycle** — sessions resumed from
   a persisted log skip the digest (history is intact, matching OpenWolf's
   resume behavior).
