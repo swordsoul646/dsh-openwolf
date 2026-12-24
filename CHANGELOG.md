@@ -5,6 +5,21 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.11.1] — 2026-12-25
+
+### Changed
+
+- **Release automation.** Added a tag-triggered GitHub Actions workflow
+  (`.github/workflows/release.yml`) that publishes through npm trusted
+  publishing (OIDC), maps prerelease versions to the `rc` dist-tag, and
+  creates a GitHub Release; documented the flow in `docs/RELEASING.md`.
+
+### Fixed
+
+- **Build logging.** `scripts/copy-client.mjs` now writes its status line to
+  stderr so `npm pack --json` stdout stays valid JSON (fixes the pack sanity
+  check in CI).
+
 ## [0.11.0] — 2026-12-24
 
 ### Added
