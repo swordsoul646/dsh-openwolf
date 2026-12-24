@@ -1,8 +1,8 @@
 /**
- * Bundled skills for dsh-openwolf: `wolf-security-audit` and `wolf-reframe`,
- * registered into the harness skill registry (`ctx.skills`). Independent
- * implementation of the reference project's bundled slash commands — same
- * purpose, original content.
+ * Bundled skills for dsh-openwolf: `wolf-security-audit`, `wolf-reframe`, and
+ * `wolf-handoff`, registered into the harness skill registry (`ctx.skills`).
+ * Independent implementation of the reference project's bundled slash commands
+ * — same purpose, original content.
  *
  * @module dsh-openwolf/skills
  */
@@ -103,10 +103,15 @@ export const reframeSkill: SkillRegistration = {
   name: 'wolf-reframe',
   source: 'bundled',
   description:
-    'Design brain for UI work: pick or migrate a UI framework from a 13-framework knowledge base, or audit and fix existing UI against an anti-generic design mandate.',
+    'Design brain for UI work: pick or migrate a UI framework from a self-contained 13-framework knowledge base, or audit and fix existing UI against an anti-generic design mandate.',
   whenToUse:
     'Choosing a UI stack, migrating between frameworks, or auditing an interface that looks generic/AI-generated.',
   content: `# Reframe (dsh-openwolf)
+
+This skill is self-contained: the 13-framework knowledge base and the
+anti-generic mandate below are inline, so it works offline and needs no other
+skill, resource file, or network access. \`migrate\`, \`audit\`, and \`fix\` are
+modes of this skill, not separate shell commands.
 
 ## Modes
 
@@ -139,5 +144,52 @@ illustration direction) rather than a generic tweak.
 `,
 }
 
+/** `wolf-handoff`: end-of-phase handoff into `.dshwolf/STATUS.md`. */
+export const handoffSkill: SkillRegistration = {
+  name: 'wolf-handoff',
+  source: 'bundled',
+  description:
+    'Write the end-of-phase handoff into .dshwolf/STATUS.md — done, next phase, blockers, and open risks — so the next session digest starts from real state.',
+  whenToUse:
+    'At the end of a phase or work session, before compacting or handing off to a new session, or whenever STATUS.md no longer matches reality.',
+  content: `# Handoff (dsh-openwolf)
+
+Close the current phase by writing a concise, truthful handoff into
+\`.dshwolf/STATUS.md\`. The \`## 🚀 Next phase\` section is what the next
+session's injected digest shows first, so it must be the real next step, not a
+placeholder.
+
+## Steps
+
+1. Read the current handoff: call \`wolf_status\` with no body (returns
+   STATUS.md). Check \`wolf_report\` for what this session actually consumed.
+2. Update STATUS.md with \`wolf_status\` (pass the full replacement body). Keep
+   it within the configured state budget (default 1000 tokens for STATUS.md);
+   link to files instead of pasting them.
+3. Fill these sections:
+   - \`## 🚀 Next phase\` — 1–5 concrete next steps, each with the file or
+     command that starts it. Replace the placeholder text; never leave a line
+     like "Describe the next phase here".
+   - \`## ✅ Done\` — what changed in this phase, with paths and test evidence.
+   - \`## 🧭 Notes\` — traps, decisions, and open risks the next session must know.
+   - \`## Blocked\` (only when applicable) — the concrete blocking condition and
+     what can unblock it.
+4. Record durable lessons in \`.dshwolf/cerebrum.md\` via \`wolf_learn\`
+   (Do-Not-Repeat for mistakes, Conventions for decisions) instead of burying
+   them in STATUS.
+5. Log any confirmed bug with \`wolf_bug\` so it is not rediscovered.
+6. Confirm the write: call \`wolf_status\` with no body and verify the
+   \`## 🚀 Next phase\` section reads as a real instruction.
+
+## Rules
+
+- Never write secrets, credentials, or personal data into STATUS.md.
+- Do not claim work that was not verified; include the verification command.
+- Keep the heading text exactly \`## 🚀 Next phase\` — the session digest matches
+  that heading.
+- The digest caps size; put the most important step first.
+`,
+}
+
 /** All bundled skills, registered when the harness skill registry exists. */
-export const bundledSkills: SkillRegistration[] = [securityAuditSkill, reframeSkill]
+export const bundledSkills: SkillRegistration[] = [securityAuditSkill, reframeSkill, handoffSkill]

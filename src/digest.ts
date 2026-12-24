@@ -4,20 +4,17 @@
  * the DSH-native equivalent of the reference implementation's SessionStart
  * digest — same behavior contract, independent implementation.
  *
- * Priority order (each section admitted only while the token budget lasts):
- *   1. STATUS.md `## 🚀` next-phase section
- *   2. Do-Not-Repeat list from cerebrum.md (most recent 10 entries)
- *   3. Recent known bugs from buglog.json (last 5)
- *   4. Anatomy pointer (one line)
- *
- * A staleness warning is prepended (outside the budget) when the anatomy scan
- * is stale: the pinned git HEAD moved, or the last scan is older than
- * `rescanIntervalHours`.
+ * OpenWolf 2.4 progressive disclosure: the digest is a compact index of live
+ * state files (one line each), the top 3 Do-Not-Repeat rules verbatim, and the
+ * STATUS next-phase when genuinely filled in. Files whose frontmatter says
+ * `always: true` still contribute content, budget-capped.
  *
  * @module dsh-openwolf/digest
  */
 
 import { execFile } from 'node:child_process'
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { estimateTokens, type WolfBrain } from './brain.ts'
 
@@ -35,6 +32,77 @@ export function extractSection(markdown: string, headingPattern: RegExp): string
     out.push(line)
   }
   return out.join('\n').trim()
+}
+
+/** Parsed frontmatter: simple `key: value` scalars followed by the body. */
+export interface Frontmatter {
+  meta: Record<string, string | boolean | number>
+  body: string
+}
+
+/** Parse an optional YAML-like frontmatter block from a markdown state file. */
+export function parseFrontmatter(markdown: string): Frontmatter {
+  const lines = markdown.split(/\r?\n/)
+  if (lines[0]?.trim() !== '---') return { meta: {}, body: markdown }
+  let end = -1
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i]?.trim() === '---') {
+      end = i
+      break
+    }
+  }
+  if (end === -1) return { meta: {}, body: markdown }
+  const meta: Record<string, string | boolean | number> = {}
+  for (const line of lines.slice(1, end)) {
+    const match = line.trim().match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/)
+    if (match === null) continue
+    const key = match[1] ?? ''
+    const raw = (match[2] ?? '').trim().replace(/^['"]|['"]$/g, '')
+    meta[key] = raw === 'true' ? true : raw === 'false' ? false : /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw
+  }
+  return { meta, body: lines.slice(end + 1).join('\n').replace(/^\r?\n/, '') }
+}
+
+/** Top Do-Not-Repeat bullets (most recent last), after stripping frontmatter. */
+export function extractTopRules(markdown: string, max = 3): string[] {
+  const dnr = extractSection(parseFrontmatter(markdown).body, /^## Do-Not-Repeat/)
+  if (dnr === '') return []
+  return dnr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('- ') || line.startsWith('* '))
+    .slice(-max)
+}
+
+const STATE_FILE_DESCRIPTIONS: Record<string, string> = {
+  'STATUS.md': 'current status and next phase',
+  'cerebrum.md': 'learned preferences and Do-Not-Repeat rules',
+  'memory.md': 'chronological action log',
+  'buglog.json': 'known bugs and fixes',
+  'anatomy.md': 'project code index',
+  'OPENWOLF.md': 'operating protocol',
+}
+
+function formatStateSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`
+}
+
+function formatStateAge(mtimeMs: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - mtimeMs) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
+function isFilledStatus(section: string): boolean {
+  const body = section.split(/\r?\n/).slice(1).join('\n').trim()
+  if (body === '') return false
+  if (/^_.*_$/s.test(body)) return false
+  if (/Describe the next phase here/i.test(body)) return false
+  return !/^(todo|tbd|placeholder)$/i.test(body)
 }
 
 /** TTL cache for git HEAD lookups (each spawn costs ~50-100ms; keep them rare). */
@@ -82,7 +150,7 @@ export type TokenEstimator = (text: string) => number
 
 const charRatioEstimator: TokenEstimator = (text) => estimateTokens(text, 'prose')
 
-/** Build the budget-capped session digest. Returns '' when nothing qualifies. */
+/** Build the budget-capped progressive-disclosure session digest. */
 export async function buildSessionDigest(brain: WolfBrain, budget: number, estimate: TokenEstimator = charRatioEstimator): Promise<string> {
   const parts: string[] = []
   let used = 0
@@ -93,51 +161,104 @@ export async function buildSessionDigest(brain: WolfBrain, budget: number, estim
     parts.push(text)
     used += cost
   }
-
-  // 1. STATUS.md "next phase" — the highest-value resume context.
-  tryAdd(extractSection(await brain.readStatus(), /^## 🚀/))
-
-  // 2. Do-Not-Repeat list (most recent 10 entries).
-  const dnr = extractSection(await brain.readCerebrum(), /^## Do-Not-Repeat/)
-  if (dnr !== '') {
-    const entries = dnr.split('\n').filter((l) => l.startsWith('- '))
-    if (entries.length > 0) {
-      tryAdd(`## Do-Not-Repeat (from .dshwolf/cerebrum.md)\n${entries.slice(-10).join('\n')}`)
+  const addTruncated = (text: string): void => {
+    if (text === '') return
+    const remaining = budget - used
+    if (remaining <= 0) return
+    if (estimate(text) <= remaining) {
+      parts.push(text)
+      used += estimate(text)
+      return
+    }
+    let lo = 0
+    let hi = text.length
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      if (estimate(text.slice(0, mid)) <= remaining) lo = mid
+      else hi = mid - 1
+    }
+    if (lo > 0) {
+      const slice = `${text.slice(0, lo).trimEnd()}\n…`
+      if (estimate(slice) <= remaining) {
+        parts.push(slice)
+        used += estimate(slice)
+      }
     }
   }
 
-  // 3. Recent known bugs — prevents re-deriving fixes.
+  const now = Date.now()
+  const scanState = await brain.readScanState()
   const buglog = await brain.readBuglog()
-  if (buglog.bugs.length > 0) {
-    const recent = buglog.bugs
-      .slice(-5)
-      .map((b) => {
-        const line = `${b.error_message} → ${b.fix}`
-        return line.length > 140 ? `${line.slice(0, 137)}...` : line
-      })
-    tryAdd(`## Known bugs already fixed (check .dshwolf/buglog.json before re-debugging)\n${recent.join('\n')}`)
+  const stateFiles = await Promise.all(['STATUS.md', 'cerebrum.md', 'memory.md', 'buglog.json', 'anatomy.md', 'OPENWOLF.md'].map(async (file) => {
+    try {
+      const [text, st] = await Promise.all([readFile(join(brain.dir, file), 'utf8'), stat(join(brain.dir, file))])
+      return { file, text, size: st.size, mtimeMs: st.mtimeMs }
+    } catch {
+      return null
+    }
+  }))
+
+  const indexLines: string[] = []
+  const alwaysFiles: Array<{ file: string; body: string }> = []
+  for (const state of stateFiles) {
+    if (state === null) continue
+    const fm = state.file.endsWith('.md') ? parseFrontmatter(state.text) : { meta: {}, body: state.text }
+    const description = typeof fm.meta.description === 'string' && fm.meta.description !== ''
+      ? fm.meta.description
+      : STATE_FILE_DESCRIPTIONS[state.file] ?? ''
+    const extra = state.file === 'buglog.json' && buglog.bugs.length > 0 ? ` · ${buglog.bugs.length} records` : ''
+    indexLines.push(`- \`.dshwolf/${state.file}\` — ${description}${extra} (${formatStateSize(state.size)}, updated ${formatStateAge(state.mtimeMs, now)})`)
+    if (fm.meta.always === true && fm.body.trim() !== '' && state.file !== 'OPENWOLF.md') {
+      alwaysFiles.push({ file: state.file, body: fm.body.trim() })
+    }
+  }
+  if ((scanState.total_files ?? 0) > 0 && !stateFiles.some((s) => s?.file === 'anatomy.md')) {
+    indexLines.push(`- \`.dshwolf/anatomy.md\` — project code index · ${scanState.total_files} files (not rendered yet)`)
+  }
+  if (indexLines.length > 0) {
+    tryAdd(`## Project memory (read on demand)\n${indexLines.join('\n')}`)
   }
 
-  // 4. Anatomy pointer — the index itself stays on disk.
-  const scanState = await brain.readScanState()
-  if ((scanState.total_files ?? 0) > 0) {
-    tryAdd(`.dshwolf anatomy tracks ${scanState.total_files} files with descriptions + token sizes — consult it before reading whole files.`)
+  // The operating protocol is injected directly from the workspace file. There
+  // is no protected-trust-store gate: Windows/non-root installs must not get an
+  // empty <openwolf-protocol> block when the source file is present.
+  const protocolState = stateFiles.find((s) => s?.file === 'OPENWOLF.md')
+  if (protocolState !== undefined && protocolState !== null) {
+    const protocol = parseFrontmatter(protocolState.text).body.trim()
+    if (protocol !== '') addTruncated(`<openwolf-protocol>\n${protocol}\n</openwolf-protocol>`)
+  }
+
+  // STATUS next-phase only when someone actually filled it in.
+  const statusState = stateFiles.find((s) => s?.file === 'STATUS.md')
+  if (statusState !== undefined && statusState !== null) {
+    const statusSection = extractSection(parseFrontmatter(statusState.text).body, /^## 🚀/)
+    if (isFilledStatus(statusSection)) tryAdd(statusSection)
+  }
+
+  // Top 3 Do-Not-Repeat rules, verbatim.
+  const cerebrumState = stateFiles.find((s) => s?.file === 'cerebrum.md')
+  if (cerebrumState !== undefined && cerebrumState !== null) {
+    const rules = extractTopRules(cerebrumState.text, 3)
+    if (rules.length > 0) {
+      tryAdd(`## Do-Not-Repeat (top ${rules.length}, from .dshwolf/cerebrum.md)\n${rules.join('\n')}`)
+    }
+  }
+
+  // Frontmatter `always: true` content is injected, budget-capped.
+  for (const item of alwaysFiles) {
+    addTruncated(`## ${item.file} (always: true)\n${item.body}`)
   }
 
   return parts.join('\n\n')
 }
 
-/** The full session-start digest, including the staleness warning. */
+/** The session-start digest. Staleness is handled by wolf_scan; no banner is injected. */
 export async function buildSessionDigestWithWarning(
   brain: WolfBrain,
   budget: number,
   rescanIntervalHours: number,
   estimate: TokenEstimator = charRatioEstimator,
 ): Promise<string> {
-  let digest = await buildSessionDigest(brain, budget, estimate)
-  const stale = await anatomyStaleReason(brain, rescanIntervalHours)
-  if (stale !== null) {
-    digest = `⚠ anatomy may be stale (${stale}). Run wolf_refresh before relying on it.\n\n${digest}`
-  }
-  return digest
+  void rescanIntervalHours
+  return buildSessionDigest(brain, budget, estimate)
 }

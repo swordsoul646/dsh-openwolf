@@ -26,6 +26,19 @@ export interface FileEntry {
   lang: string
   /** Estimated tokens (char-ratio heuristic). */
   tokens: number
+  /**
+   * Raw import specifiers found in the file (before workspace resolution), for
+   * example `./util`, `pkg.mod`, `example.com/app/svc`, `crate::foo`.
+   */
+  importSpecifiers?: string[]
+  /**
+   * Workspace-relative POSIX paths this file imports, resolved against the
+   * scanned file set. Unresolvable specifiers (packages, stdlib, missing
+   * files) are omitted, never guessed.
+   */
+  imports?: string[]
+  /** SHA-256 hex digest of the file content read at scan time. */
+  hash?: string
   /** File mtime (epoch ms) at scan time — hint staleness check. */
   mtimeMs?: number
   /** True when the file was too large to open (or binary). */
@@ -40,6 +53,8 @@ export interface SymbolLine {
   endLine?: number
   /** Estimated tokens of the declaration body. */
   tokens?: number
+  /** One-line declaration signature (for large-file skeletons and find output). */
+  signature?: string
 }
 
 /** Symbol extraction backend. */

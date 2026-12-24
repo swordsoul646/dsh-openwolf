@@ -6,7 +6,8 @@
  * Importable for tests: `main(argv, io)`.
  */
 import { WolfBrain } from '../lib/brain.js'
-import { scanCodebase } from '../lib/scanner.js'
+import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
+import { findEntries, buildFocusedMap } from '../lib/query.js'
 import { injectBlock } from '../lib/render.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
 import { startDashboard } from '../lib/dashboard.js'
@@ -14,10 +15,10 @@ import { parseCron, dueTasks, nextMinuteDelay } from '../lib/cron.js'
 import { listProjects, registerProject, unregisterProject, backupBrain, listBackups, restoreBrain } from '../lib/registry.js'
 import { importOpenWolf } from '../lib/import-openwolf.js'
 import { stat, readFile, writeFile, rm, mkdir, chmod, readdir, realpath } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { spawn, execFileSync } from 'node:child_process'
 import { join, resolve, dirname } from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 
@@ -30,10 +31,32 @@ function scanOptions() {
     symbolBackend: 'auto',
     symbolThresholdTokens: 500,
     hidden: false,
-    extraIgnore: ['node_modules', '.git', 'dist', 'build', 'coverage', '.venv', '__pycache__', '.next', '.cache', '.turbo', '.idea', '.vscode', 'target', 'out', '*.log', 'AGENTS.md', '.dshwolf'],
+    extraIgnore: [...DEFAULT_IGNORE_PATTERNS, 'AGENTS.md', '.dshwolf'],
     useGitignore: true,
     sortBy: 'path',
   }
+}
+
+/** Scan once and merge a partial result with the durable index (no data loss). */
+async function scanWithDurableMerge(brain, dir) {
+  const scanned = await scanCodebase(dir, scanOptions())
+  const partial = scanned.truncated || scanned.skippedFiles > 0
+  if (partial) {
+    const existing = await brain.readAnatomyIndex()
+    if (existing !== null && existing.files.length > 0) {
+      return { map: mergePartialMap(scanned, existing), partial: true }
+    }
+  }
+  return { map: scanned, partial }
+}
+
+/** Durable-index files for read-only queries; fall back to an in-memory scan. */
+async function indexFilesForQuery(dir) {
+  const brain = new WolfBrain(dir, '.dshwolf')
+  const index = await brain.readAnatomyIndex()
+  if (index !== null && index.files.length > 0) return index.files
+  const { map } = await scanWithDurableMerge(brain, dir)
+  return map.files
 }
 
 /** Resolve the target directory: `--dir=` flag wins, else the LAST non-flag arg. */
@@ -68,21 +91,29 @@ const USAGE = `usage: dshwolf <command> [args]
     dshwolf scan --check [dir]    verify index vs filesystem (CI-friendly; exit 1 on drift)
     dshwolf status [dir]          brain health: config, scan state, ledger, memory/buglog
     dshwolf report [dir]          token ledger summary
+    dshwolf usage report [--json] recorded token usage grouped by agent
+    dshwolf bench [dir]           local index benchmark (scan + incremental refresh)
+    dshwolf find <query>          find indexed symbols/files (--file <path>, --limit=N, --dir=<dir>)
+    dshwolf map [--focus=<terms>] [--budget=N]  focused project overview
     dshwolf import-openwolf [dir] merge an existing OpenWolf .wolf/ brain into .dshwolf/
                                   (--from=<dir>, --dry-run, --no-backup, --status=auto|keep|overwrite|skip)
 
   Memory & bugs
     dshwolf bug search <term>     search the buglog
+    dshwolf memory archive [--days=N] [dir]  archive old memory rows with a restore pointer
 
   Scheduling & serving
     dshwolf cron add <name> '<expr>' <scan|check> [dir]
     dshwolf cron list [dir]       list scheduled tasks
     dshwolf cron run <id> [dir]   run one task now
     dshwolf cron remove <id> [dir]
+    dshwolf cron enable <id> [dir]
+    dshwolf cron disable <id> [dir]
     dshwolf dashboard [dir]       local dashboard server (--port, --token, --token-file)
     dshwolf daemon start [dir]    dashboard + cron scheduler as a background daemon
                                   (--port, --token, --token-file)
     dshwolf daemon stop [dir]     stop the daemon
+    dshwolf daemon status [dir]   report whether this project's daemon is running
 
   Registry & backups
     dshwolf register [dir]        add workspace to the global registry
@@ -103,20 +134,55 @@ Options:
 Run \`dshwolf <command> --help\` for subcommand help (e.g. \`dshwolf cron --help\`).`
 
 /** Per-subcommand help blocks (shown for `dshwolf <group> --help` / -h / bare). */
-const HELP_CRON = `usage: dshwolf cron <add|list|run|remove>
+const HELP_CRON = `usage: dshwolf cron <add|list|run|remove|enable|disable>
 
   dshwolf cron add <name> '<expr>' <scan|check> [dir]
                           schedule a zero-token task
                           (cron syntax: 5 fields, @daily/@hourly/..., month+weekday names)
   dshwolf cron list [dir]    list scheduled tasks with last-run status
   dshwolf cron run <id> [dir]   trigger one task now
-  dshwolf cron remove <id> [dir]   delete a task`
+  dshwolf cron remove <id> [dir]   delete a task
+  dshwolf cron enable <id> [dir]   enable a task
+  dshwolf cron disable <id> [dir]  disable a task`
 
-const HELP_DAEMON = `usage: dshwolf daemon <start|stop> [dir]
+const HELP_DAEMON = `usage: dshwolf daemon <start|stop|status> [dir]
 
   dshwolf daemon start [dir]    run dashboard + cron scheduler as a detached daemon
                                 (--port, --token, --token-file)
-  dshwolf daemon stop [dir]     stop the daemon`
+  dshwolf daemon stop [dir]     stop the daemon
+  dshwolf daemon status [dir]   report whether this project's daemon is running`
+
+const HELP_USAGE = `usage: dshwolf usage report [--json] [--dir=<dir>]
+
+  Show recorded provider/usage counters from .dshwolf/token-ledger.json,
+  grouped by agent/model where recorded. Content-size estimates remain separate.`
+
+const HELP_MEMORY = `usage: dshwolf memory archive [--days=N] [--json] [dir]
+
+  Move memory.md table rows older than N days (default 30) into
+  .dshwolf/archive/memory-<timestamp>.md, always keeping the latest 20 rows.
+  The live memory.md keeps a pointer to the archive.`
+
+const HELP_BENCH = `usage: dshwolf bench [dir] [--json]
+
+  Run a local, zero-model-cost benchmark: a full workspace scan followed by an
+  incremental refresh from that baseline. Reports scan time, refresh time,
+  reused/analyzed file counts and estimated map tokens. This is not the paid
+  model-backed A/B task benchmark.`
+
+const HELP_FIND = `usage: dshwolf find <query> [--file <path>] [--limit=N] [--dir=<dir>]
+
+  Search the durable index (or an in-memory scan when no index exists) by
+  path, symbol and summary, boosted by import-graph importance.
+
+    --file <path>   show one file's summary, imports and symbol line ranges
+    --limit=N       cap results (default 20)
+    --dir=<dir>     workspace root (default: current directory)`
+
+const HELP_MAP = `usage: dshwolf map [--focus=<terms>] [--budget=N] [--dir=<dir>]
+
+  Show a focused, token-budgeted overview ranked by import-graph PageRank and
+  optional focus terms (default budget: 800 tokens).`
 
 const HELP_BUG = `usage: dshwolf bug search <term>
 
@@ -167,12 +233,13 @@ async function runCronAction(dir, action, io) {
     return { ok: drift === 0, detail: drift === 0 ? 'fresh' : `${drift} drifted` }
   }
   // scan
-  const map = await scanCodebase(dir, scanOptions())
+  const { map, partial } = await scanWithDurableMerge(brain, dir)
   await brain.writeScanState({
     last_scanned: new Date().toISOString(),
     git_head: (await currentGitHead(dir)) ?? undefined,
     total_files: map.totalFiles,
     total_lines: map.totalLines,
+    ...(partial ? { partial: true } : {}),
   })
   await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
   await brain.syncAnatomy(map)
@@ -190,8 +257,10 @@ function flag(rest, name, fallback) {
  * (read existing, or generate + persist so restarts reuse it); else generate
  * an ephemeral one. Returns { token, tokenFile } so callers that spawn a child
  * can hand over the file path instead of leaking the token on argv.
+ * `deps.chmodImpl` is a test seam; production uses fs.chmod.
  */
-export async function resolveToken(rest) {
+export async function resolveToken(rest, deps = {}) {
+  const chmodImpl = deps.chmodImpl ?? chmod
   const explicit = flag(rest, 'token', '')
   if (explicit !== '') return { token: explicit, tokenFile: undefined }
   const tokenFile = flag(rest, 'token-file', '')
@@ -205,16 +274,210 @@ export async function resolveToken(rest) {
     if (token === '') {
       token = randomBytes(12).toString('hex')
       await mkdir(dirname(tokenFile), { recursive: true })
-      await writeFile(tokenFile, token, 'utf8')
-      try {
-        await chmod(tokenFile, 0o600)
-      } catch {
-        // chmod is a no-op on some platforms; not fatal
-      }
+      // Create new token files with owner-only permissions from the first byte.
+      await writeFile(tokenFile, token, { encoding: 'utf8', mode: 0o600 })
     }
+    // Hardening (OpenWolf 2.5.1): an existing token file may still carry
+    // permissive modes from an older version (or a permissive umask). Tighten
+    // it to 0600 on every read/write; a failing chmod is not fatal (some
+    // platforms/filesystems cannot express the mode bits).
+    await tightenTokenFileMode(tokenFile, chmodImpl)
     return { token, tokenFile }
   }
   return { token: randomBytes(12).toString('hex'), tokenFile: undefined }
+}
+
+/**
+ * Best-effort tighten a token file to owner-only (0600). Never throws: the
+ * return value only reports whether the chmod call itself succeeded, so tests
+ * (and callers) can distinguish "did not need it" from "could not do it".
+ */
+export async function tightenTokenFileMode(tokenFile, chmodImpl = chmod) {
+  try {
+    await chmodImpl(tokenFile, 0o600)
+    return true
+  } catch {
+    return false // chmod is a no-op on some platforms; not fatal
+  }
+}
+
+/** True for a positive integer PID that we are willing to handle. */
+function isValidPid(pid) {
+  return Number.isSafeInteger(pid) && pid > 0
+}
+
+/**
+ * Create the verifiable record stored in `.dshwolf/daemon.pid`. The root is
+ * always the resolved absolute project path, and host binds the record to the
+ * machine that wrote it so a shared/transferred brain directory cannot make a
+ * stop command kill an unrelated local PID.
+ */
+export function createDaemonRecord(pid, root, host = hostname()) {
+  return { version: 1, pid, host, root: resolve(root), startedAt: new Date().toISOString() }
+}
+
+/** Serialize a daemon record for `daemon.pid`. */
+export function serializeDaemonRecord(record) {
+  return `${JSON.stringify(record)}\n`
+}
+
+/**
+ * Parse the contents of `daemon.pid`:
+ *   { kind: 'record', pid, record }  — current structured format
+ *   { kind: 'legacy', pid }          — pre-2.5.1 bare PID (no ownership data)
+ *   { kind: 'invalid', reason }      — anything else (never pre-approved)
+ */
+export function parseDaemonPidFile(text) {
+  const raw = String(text).trim()
+  if (raw === '') return { kind: 'invalid', reason: 'empty file' }
+  if (/^\d+$/.test(raw)) {
+    const pid = Number(raw)
+    return isValidPid(pid)
+      ? { kind: 'legacy', pid }
+      : { kind: 'invalid', reason: 'invalid pid' }
+  }
+  let doc
+  try {
+    doc = JSON.parse(raw)
+  } catch {
+    return { kind: 'invalid', reason: 'not a PID or a daemon record' }
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+    return { kind: 'invalid', reason: 'not a daemon record' }
+  }
+  const { pid, host, root } = doc
+  if (!isValidPid(pid)) return { kind: 'invalid', reason: 'missing or invalid pid' }
+  if (typeof host !== 'string' || host.trim() === '') return { kind: 'invalid', reason: 'missing host' }
+  if (typeof root !== 'string' || root.trim() === '') return { kind: 'invalid', reason: 'missing project root' }
+  return {
+    kind: 'record',
+    pid,
+    record: {
+      version: typeof doc.version === 'number' ? doc.version : 1,
+      pid,
+      host: host.trim(),
+      root,
+      startedAt: typeof doc.startedAt === 'string' ? doc.startedAt : undefined,
+    },
+  }
+}
+
+/** Compare roots the way the host does (Windows paths are case-insensitive). */
+function samePath(a, b) {
+  const left = resolve(a)
+  const right = resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/**
+ * Check whether a structured record belongs to this host and this project.
+ * Both are required: matching only the PID is exactly the unsafe behavior this
+ * hardens against.
+ */
+export function daemonRecordMatches(record, root, host = hostname()) {
+  const sameHost = String(record.host).toLowerCase() === String(host).toLowerCase()
+  const sameRoot = samePath(record.root, root)
+  return { ok: sameHost && sameRoot, sameHost, sameRoot }
+}
+
+/** True when a process with `pid` exists (EPERM still means it exists). */
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e?.code === 'EPERM'
+  }
+}
+
+/**
+ * Best-effort read of another process's command line. Used only for legacy
+ * bare-PID files, where it is the sole way to tie a PID back to this project.
+ * Returns '' when the platform/permissions do not allow inspection.
+ */
+function readProcessCommandLine(pid) {
+  try {
+    if (process.platform === 'linux') {
+      return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim()
+    }
+    if (process.platform === 'win32') {
+      const out = execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
+        { encoding: 'utf8', timeout: 5000, windowsHide: true },
+      )
+      return out.trim()
+    }
+    const out = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 })
+    return out.trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * A legacy bare PID can only be trusted when the process command line is
+ * visibly the CLI running this project's daemon (versions before 2.5.1 spawned
+ * `...wolf.mjs serve <dir>`; v0.5 used `dashboard <dir>`). Anything we cannot
+ * tie to the project root is refused instead of killed.
+ */
+export function commandLineMatchesDaemon(commandLine, root) {
+  if (typeof commandLine !== 'string' || commandLine === '') return false
+  const hay = process.platform === 'win32' ? commandLine.toLowerCase() : commandLine
+  const needle = process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)
+  const marker = hay.match(/(?:^|[\s"'\\/])wolf\.mjs["']?\s+(?:serve|dashboard)\s+/)
+  if (marker === null) return false
+  // The project dir is the daemon subcommand's argument. Compare it as a whole
+  // argument (not a substring) so `/work/app` cannot be confused with
+  // `/work/app2` when the two roots are nested.
+  const tail = hay.slice(marker.index + marker[0].length)
+  const quote = tail[0] === '"' || tail[0] === "'" ? tail[0] : ''
+  const candidate = quote === '' ? tail : tail.slice(1)
+  if (!candidate.startsWith(needle)) return false
+  const rest = candidate.slice(needle.length)
+  if (quote !== '') return rest.startsWith(quote) && (rest.length === 1 || /\s/.test(rest[1]))
+  return rest === '' || /\s/.test(rest[0])
+}
+
+/** Write the current process's verifiable daemon record. */
+async function writeDaemonRecord(pidPath, root) {
+  const record = createDaemonRecord(process.pid, root)
+  await mkdir(dirname(pidPath), { recursive: true })
+  await writeFile(pidPath, serializeDaemonRecord(record), 'utf8')
+}
+
+/** Read + parse `daemon.pid`; undefined when it is absent or unreadable. */
+async function readDaemonPidFile(pidPath) {
+  try {
+    return parseDaemonPidFile(await readFile(pidPath, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Wait until the detached child (started by `daemon start`) publishes its
+ * record after binding the dashboard port. Returns false when the child exits
+ * first or the timeout expires.
+ */
+async function waitForDaemonRecord(pidPath, child, root, timeoutMs = 10000) {
+  if (child.pid === undefined) return false
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const parsed = await readDaemonPidFile(pidPath)
+    if (parsed?.kind === 'record' && parsed.pid === child.pid && daemonRecordMatches(parsed.record, root).ok) {
+      return true
+    }
+    if (child.exitCode !== null || child.signalCode !== null) return false
+    if (Date.now() >= deadline) return false
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+/** Remove `daemon.pid` only when it belongs to the given (failed) child. */
+async function removeOwnDaemonRecord(pidPath, pid) {
+  const parsed = await readDaemonPidFile(pidPath)
+  if (parsed?.kind === 'record' && parsed.pid === pid) await rm(pidPath, { force: true })
 }
 
 /** The DSH profiles directory (env-overridable for tests). */
@@ -331,12 +594,13 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       const check = rest.includes('--check')
       await brain.ensure()
       if (!check) {
-        const map = await scanCodebase(dir, scanOptions())
+        const { map, partial } = await scanWithDurableMerge(brain, dir)
         await brain.writeScanState({
           last_scanned: new Date().toISOString(),
           git_head: (await currentGitHead(dir)) ?? undefined,
           total_files: map.totalFiles,
           total_lines: map.totalLines,
+          ...(partial ? { partial: true } : {}),
         })
         await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
         await brain.syncAnatomy(map)
@@ -371,6 +635,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         if (!seen.has(p)) drift.push({ path: p, sizeChanged: false, mtimeChanged: false })
       }
       const state = await brain.readScanState()
+      if (state.partial === true) drift.push({ path: '(partial scan)', sizeChanged: false, mtimeChanged: false })
+      if (fresh.truncated || fresh.skippedFiles > 0) drift.push({ path: '(scan truncated)', sizeChanged: false, mtimeChanged: false })
       const head = await currentGitHead(dir)
       const gitHeadMoved = state.git_head !== undefined && head !== null && state.git_head !== head
       if (gitHeadMoved) drift.push({ path: 'git HEAD', sizeChanged: false, mtimeChanged: false })
@@ -466,10 +732,18 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       await brain.ensure()
       const ledger = await brain.readLedger()
       const measured = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+      const injected = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+      const injectedBySource = ledger.lifetime.injected_by_source ?? {}
+      const injectedSources = Object.entries(injectedBySource)
+        .sort((a, b) => b[1] - a[1])
+        .map(([source, tokens]) => `${source} ~${tokens.toLocaleString()}`)
+        .join(', ')
       if (rest.includes('--json')) {
         io.out(JSON.stringify({
           sessions: ledger.lifetime.total_sessions,
           measuredTokens: measured,
+          injectedTokens: injected,
+          injectedBySource,
           recent: ledger.sessions.slice(-3).map((s) => ({ id: s.session_id.slice(0, 8), agent: s.agent ?? null, tokens: s.measured_tokens ?? 0 })),
         }))
         return 0
@@ -478,9 +752,213 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         [
           `token ledger: ${ledger.lifetime.total_sessions} sessions`,
           measured > 0 ? `measured: ~${measured.toLocaleString()} tokens` : 'measured: none yet',
+          ...(injected > 0 ? [`injected by openwolf: ~${injected.toLocaleString()} tokens${injectedSources !== '' ? ` (${injectedSources})` : ''}`] : []),
           ...ledger.sessions.slice(-3).map((s) => `  - ${s.session_id.slice(0, 8)} ${s.agent ?? ''} ~${(s.measured_tokens ?? 0).toLocaleString()} tok`),
         ].join('\n'),
       )
+      return 0
+    }
+    case 'usage': {
+      const sub = rest[0]
+      if (rest.includes('--help') || rest.includes('-h') || sub === undefined) {
+        io.out(HELP_USAGE)
+        return 0
+      }
+      if (sub !== 'report') {
+        io.err(HELP_USAGE)
+        return 2
+      }
+      const usageDir = resolve(flag(rest, 'dir', process.cwd()))
+      const usageBrain = new WolfBrain(usageDir, '.dshwolf')
+      await usageBrain.ensure()
+      const ledger = await usageBrain.readLedger()
+      const sessions = ledger.sessions ?? []
+      const measured = sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+      const injected = sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+      const byAgent = new Map()
+      for (const s of sessions) {
+        const agent = s.agent ?? 'unknown'
+        const agg = byAgent.get(agent) ?? { sessions: 0, measured: 0, injected: 0 }
+        agg.sessions += 1
+        agg.measured += s.measured_tokens ?? 0
+        agg.injected += s.injected_tokens ?? 0
+        byAgent.set(agent, agg)
+      }
+      if (rest.includes('--json')) {
+        io.out(JSON.stringify({
+          sessions: ledger.lifetime.total_sessions,
+          measuredTokens: measured,
+          injectedTokens: injected,
+          byAgent: Object.fromEntries(byAgent),
+        }))
+        return 0
+      }
+      io.out([
+        `usage report: ${ledger.lifetime.total_sessions} sessions`,
+        `measured: ~${measured.toLocaleString()} tokens`,
+        ...(injected > 0 ? [`injected: ~${injected.toLocaleString()} tokens`] : []),
+        ...[...byAgent.entries()].map(([agent, a]) => `  - ${agent}: ${a.sessions} sessions · measured ~${a.measured.toLocaleString()} tok${a.injected > 0 ? ` · injected ~${a.injected.toLocaleString()} tok` : ''}`),
+      ].join('\n'))
+      return 0
+    }
+    case 'memory': {
+      const sub = rest[0]
+      if (rest.includes('--help') || rest.includes('-h') || sub === undefined) {
+        io.out(HELP_MEMORY)
+        return 0
+      }
+      if (sub !== 'archive') {
+        io.err(HELP_MEMORY)
+        return 2
+      }
+      const rawDays = flag(rest, 'days', '30')
+      const days = Number(rawDays)
+      if (!Number.isFinite(days) || days <= 0) {
+        io.err('invalid --days value')
+        return 2
+      }
+      const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1)))
+      const memoryBrain = new WolfBrain(memoryDir, '.dshwolf')
+      await memoryBrain.ensure()
+      const memoryPath = join(memoryBrain.dir, 'memory.md')
+      const text = await memoryBrain.readText(memoryPath)
+      const lines = text.split(/\r?\n/)
+      const rows = lines.map((line, index) => ({ line, index }))
+        .filter(({ line }) => /^\|\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*\|/.test(line))
+      const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
+      const keepLatest = 20
+      const archiveIndexes = new Set()
+      for (let i = 0; i < Math.max(0, rows.length - keepLatest); i++) {
+        const row = rows[i]
+        const match = row.line.match(/^\|\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s*\|/)
+        if (match === null) continue
+        const at = new Date(`${match[1]}T${match[2]}:00`).getTime()
+        if (Number.isFinite(at) && at < cutoff) archiveIndexes.add(row.index)
+      }
+      if (archiveIndexes.size === 0) {
+        if (rest.includes('--json')) io.out(JSON.stringify({ archived: 0, kept: rows.length, archive: null }))
+        else io.out(`no memory rows older than ${days} days (latest ${keepLatest} rows are always preserved)`)
+        return 0
+      }
+      const archivedLines = rows.filter((row) => archiveIndexes.has(row.index)).map((row) => row.line)
+      const remaining = lines.filter((_, index) => !archiveIndexes.has(index)).join('\n').trimEnd()
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const archiveRel = `.dshwolf/archive/memory-${stamp}.md`
+      const archivePath = join(memoryDir, archiveRel)
+      await mkdir(dirname(archivePath), { recursive: true })
+      await writeFile(archivePath, `# Archived memory (${archivedLines.length} rows, archived ${new Date().toISOString()})\n\n| Time | Action | File(s) | Outcome | ~Tokens |\n|------|--------|---------|---------|--------|\n${archivedLines.join('\n')}\n`, 'utf8')
+      const pointer = `\n<!-- archived ${archivedLines.length} older memory row(s) to ${archiveRel} on ${new Date().toISOString()} -->\n`
+      await writeFile(memoryPath, `${remaining}\n${pointer}`, 'utf8')
+      if (rest.includes('--json')) {
+        io.out(JSON.stringify({ archived: archivedLines.length, kept: rows.length - archivedLines.length, archive: archiveRel }))
+      } else {
+        io.out(`archived ${archivedLines.length} memory row(s) → ${archiveRel} (kept ${rows.length - archivedLines.length})`)
+      }
+      return 0
+    }
+    case 'bench': {
+      if (rest.includes('--help') || rest.includes('-h')) {
+        io.out(HELP_BENCH)
+        return 0
+      }
+      const scanStarted = Date.now()
+      const map = await scanCodebase(dir, scanOptions())
+      const scanMs = Date.now() - scanStarted
+      const refreshStarted = Date.now()
+      const refreshed = await refreshMapFromIndex(
+        dir,
+        { files: map.files, dirs: map.dirs, totalFiles: map.totalFiles, totalLines: map.totalLines },
+        scanOptions(),
+      )
+      const incrementalMs = Date.now() - refreshStarted
+      const result = {
+        dir,
+        files: map.totalFiles,
+        lines: map.totalLines,
+        scanMs,
+        incrementalMs,
+        reused: refreshed.reused,
+        analyzed: refreshed.analyzed,
+        mapTokens: map.files.reduce((sum, f) => sum + f.tokens, 0),
+      }
+      if (rest.includes('--json')) {
+        io.out(JSON.stringify(result))
+      } else {
+        io.out([
+          `bench: ${result.files} files · ${result.lines} lines · ~${result.mapTokens} map tokens`,
+          `full scan: ${result.scanMs}ms`,
+          `incremental refresh: ${result.incrementalMs}ms (${result.reused} reused, ${result.analyzed} analyzed)`,
+        ].join('\n'))
+      }
+      return 0
+    }
+    case 'find': {
+      if (rest.includes('--help') || rest.includes('-h') || rest.length === 0) {
+        io.out(HELP_FIND)
+        return 0
+      }
+      const findDir = resolve(flagValue(rest, 'dir', process.cwd()))
+      const fileArg = flagValue(rest, 'file', undefined)
+      const limit = Number(flagValue(rest, 'limit', '20'))
+      if (!Number.isFinite(limit) || limit <= 0) {
+        io.err('invalid --limit value')
+        return 2
+      }
+      const positional = []
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i]
+        if (arg.startsWith('--')) {
+          if (!arg.includes('=') && ['--dir', '--file', '--limit'].includes(arg)) i++
+          continue
+        }
+        if (arg.startsWith('-')) continue
+        positional.push(arg)
+      }
+      const query = positional.join(' ')
+      if (fileArg === undefined && query.trim() === '') {
+        io.err(HELP_FIND)
+        return 2
+      }
+      const files = await indexFilesForQuery(findDir)
+      const hits = findEntries(files, query, { ...(fileArg !== undefined ? { file: fileArg } : {}), limit: Math.floor(limit) })
+      if (rest.includes('--json')) {
+        io.out(JSON.stringify(hits))
+        return 0
+      }
+      if (hits.length === 0) {
+        io.out('no matches')
+        return 0
+      }
+      if (fileArg !== undefined) {
+        const hit = hits[0]
+        const lines = [
+          `${hit.path} (${hit.lang}) — ${hit.summary}`,
+          `${hit.lines} lines · ~${hit.tokens} tok · importance ${hit.importance.toFixed(4)}`,
+          ...(hit.imports !== undefined && hit.imports.length > 0 ? [`imports: ${hit.imports.join(', ')}`] : []),
+          ...(hit.symbolLines ?? []).map((s) => `  - ${s.name} L${s.line}${s.endLine !== undefined && s.endLine !== s.line ? `-${s.endLine}` : ''}${s.tokens !== undefined ? ` ~${s.tokens} tok` : ''}${s.signature !== undefined ? ` — ${s.signature}` : ''}`),
+        ]
+        io.out(lines.join('\n'))
+        return 0
+      }
+      io.out(hits.map((hit) =>
+        `- ${hit.path} — ${hit.summary} (~${hit.tokens} tok)${hit.matched.length > 0 ? ` [${hit.matched.join('+')}]` : ''}`,
+      ).join('\n'))
+      return 0
+    }
+    case 'map': {
+      if (rest.includes('--help') || rest.includes('-h')) {
+        io.out(HELP_MAP)
+        return 0
+      }
+      const mapDir = resolve(flagValue(rest, 'dir', process.cwd()))
+      const focus = flagValue(rest, 'focus', undefined)
+      const budget = Number(flagValue(rest, 'budget', '800'))
+      if (!Number.isFinite(budget) || budget <= 0) {
+        io.err('invalid --budget value')
+        return 2
+      }
+      const files = await indexFilesForQuery(mapDir)
+      io.out(buildFocusedMap(files, { ...(focus !== undefined ? { focus } : {}), budgetTokens: Math.floor(budget) }))
       return 0
     }
     case 'bug': {
@@ -569,7 +1047,25 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         await brain.ensure()
         return (await brain.removeCronTask(id)) ? (io.out(`removed ${id}`), 0) : (io.err(`no such task: ${id}`), 1)
       }
-      io.err('usage: dshwolf cron add|list|run|remove')
+      if (sub === 'enable' || sub === 'disable') {
+        const id = rest[1]
+        if (id === undefined) {
+          io.err(`usage: dshwolf cron ${sub} <id>`)
+          return 2
+        }
+        await brain.ensure()
+        const tasks = await brain.readCronTasks()
+        const task = tasks.find((t) => t.id === id)
+        if (task === undefined) {
+          io.err(`no such task: ${id}`)
+          return 1
+        }
+        task.enabled = sub === 'enable'
+        await brain.writeCronTasks(tasks)
+        io.out(`${sub}d cron task ${id} (${task.name})`)
+        return 0
+      }
+      io.err('usage: dshwolf cron add|list|run|remove|enable|disable')
       return 2
     }
     case 'register': {
@@ -623,6 +1119,20 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       const { token } = await resolveToken(rest)
       const port = Number(flag(rest, 'port', '3310'))
       const server = await startDashboard({ brain, token, port })
+      // A daemon child publishes its record only after the dashboard bound the
+      // port, so a failed start (e.g. port in use) cannot leave a PID file
+      // claiming this process owns the project.
+      const daemonPidFile = process.env.DSH_WOLF_DAEMON_PID_FILE
+      const declaredRoot = process.env.DSH_WOLF_DAEMON_ROOT
+      if (
+        daemonPidFile !== undefined &&
+        daemonPidFile !== '' &&
+        declaredRoot !== undefined &&
+        declaredRoot !== '' &&
+        samePath(declaredRoot, dir)
+      ) {
+        await writeDaemonRecord(daemonPidFile, dir)
+      }
       io.out(`dashboard: ${server.url}/?token=${token}`)
       const running = new Set()
       const runDue = async () => {
@@ -685,25 +1195,132 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         } else {
           childArgs.push(`--token=${token}`)
         }
-        const child = spawn(process.execPath, childArgs, { detached: true, stdio: 'ignore' })
+        let spawnError
+        const child = spawn(process.execPath, childArgs, {
+          detached: true,
+          stdio: 'ignore',
+          env: {
+            ...process.env,
+            DSH_WOLF_DAEMON_PID_FILE: pidPath,
+            DSH_WOLF_DAEMON_ROOT: daemonDir,
+          },
+        })
+        child.once('error', (e) => {
+          spawnError = e
+        })
         child.unref()
-        await writeFile(pidPath, String(child.pid), 'utf8')
+        // The child writes the verifiable record after startDashboard() resolves,
+        // so wait for it instead of trusting an unbound/failed spawn.
+        const started = await waitForDaemonRecord(pidPath, child, daemonDir)
+        if (!started) {
+          io.err(`daemon failed to start${spawnError !== undefined ? `: ${spawnError.message}` : ` (dashboard did not bind port ${port})`}`)
+          if (child.pid !== undefined) {
+            try {
+              child.kill('SIGTERM')
+            } catch {
+              // already gone
+            }
+            await removeOwnDaemonRecord(pidPath, child.pid)
+          }
+          return 1
+        }
         io.out(`daemon started (pid ${child.pid}) — dashboard: http://127.0.0.1:${port}/?token=${token}`)
         return 0
       }
-      if (action === 'stop') {
-        try {
-          const pid = Number((await readFile(pidPath, 'utf8')).trim())
-          process.kill(pid, 'SIGTERM')
-          await rm(pidPath, { force: true })
-          io.out(`daemon stopped (pid ${pid})`)
+      if (action === 'status') {
+        const parsed = await readDaemonPidFile(pidPath)
+        if (parsed === undefined) {
+          io.out('daemon not running (no pid file)')
+          return 1
+        }
+        if (parsed.kind === 'invalid') {
+          io.err(`daemon status unknown: invalid pid file (${parsed.reason})`)
+          return 1
+        }
+        const pid = parsed.pid
+        if (!isProcessAlive(pid)) {
+          io.out(`daemon not running (stale pid ${pid})`)
+          return 1
+        }
+        if (parsed.kind === 'record') {
+          const match = daemonRecordMatches(parsed.record, daemonDir)
+          if (!match.sameHost || !match.sameRoot) {
+            io.err(`pid ${pid} is alive but the pid record belongs to ${parsed.record.host} ${parsed.record.root}`)
+            return 1
+          }
+          io.out(`daemon running (pid ${pid}, root ${daemonDir})`)
           return 0
-        } catch {
+        }
+        if (!commandLineMatchesDaemon(readProcessCommandLine(pid), daemonDir)) {
+          io.err(`pid ${pid} is alive but cannot be verified as this project's daemon`)
+          return 1
+        }
+        io.out(`daemon running (legacy pid ${pid}, root ${daemonDir})`)
+        return 0
+      }
+      if (action === 'stop') {
+        // Hardening (OpenWolf 2.5.1): never signal a PID solely because it is
+        // listed in a project file. A structured record must match this host and
+        // this resolved project root; a legacy bare PID must be live AND have a
+        // command line that ties it to this project's daemon. Unverifiable
+        // records are refused and left untouched for manual inspection.
+        const parsed = await readDaemonPidFile(pidPath)
+        if (parsed === undefined) {
           io.err('no daemon running')
           return 1
         }
+        if (parsed.kind === 'invalid') {
+          io.err(`refusing to stop: unreadable daemon pid record at ${pidPath} (${parsed.reason})`)
+          return 1
+        }
+        const pid = parsed.pid
+        if (parsed.kind === 'record') {
+          const match = daemonRecordMatches(parsed.record, daemonDir)
+          if (!match.sameHost) {
+            io.err(`refusing to stop: pid record was written on host '${parsed.record.host}', not '${hostname()}'`)
+            return 1
+          }
+          if (!match.sameRoot) {
+            io.err(`refusing to stop: pid record belongs to another project root (${parsed.record.root})`)
+            return 1
+          }
+        }
+        if (!isProcessAlive(pid)) {
+          if (parsed.kind === 'record') {
+            // Host + root already matched, so this is definitively our own
+            // stale record. Remove it so a subsequent `daemon start` can run.
+            await rm(pidPath, { force: true })
+            io.err(`no daemon running (stale pid ${pid}; removed ${pidPath})`)
+          } else {
+            io.err(`no daemon running (stale pid ${pid})`)
+          }
+          return 1
+        }
+        if (parsed.kind === 'legacy') {
+          const commandLine = readProcessCommandLine(pid)
+          if (!commandLineMatchesDaemon(commandLine, daemonDir)) {
+            io.err(
+              `refusing to stop: legacy pid file ${pidPath} cannot be verified as this project's daemon (pid ${pid}); ` +
+                'remove the file manually if you are sure the process is not needed',
+            )
+            return 1
+          }
+        }
+        try {
+          process.kill(pid, 'SIGTERM')
+        } catch (e) {
+          if (e?.code === 'ESRCH') {
+            io.err(`no daemon running (stale pid ${pid})`)
+          } else {
+            io.err(`could not stop daemon (pid ${pid}): ${e instanceof Error ? e.message : String(e)}`)
+          }
+          return 1
+        }
+        await rm(pidPath, { force: true })
+        io.out(`daemon stopped (pid ${pid})`)
+        return 0
       }
-      io.err('usage: dshwolf daemon start|stop')
+      io.err('usage: dshwolf daemon start|stop|status')
       return 2
     }
     case 'harness': {

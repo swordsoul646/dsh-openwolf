@@ -11,11 +11,11 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { WolfBrain } from './brain.ts'
-import { scanCodebase, refreshMapFromIndex } from './scanner.ts'
-import { currentGitHead, anatomyStaleReason } from './digest.ts'
+import { WolfBrain, estimateTokens, type Ledger } from './brain.ts'
+import { scanCodebase, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from './scanner.ts'
+import { currentGitHead, anatomyStaleReason, extractSection, parseFrontmatter } from './digest.ts'
 import type { CodeMap, ScanOptions } from './types.ts'
 
 /** Dashboard server options. */
@@ -27,6 +27,8 @@ export interface DashboardOptions {
   host?: string
   /** Bind port (default 3310). */
   port?: number
+  /** Brain-file poll interval for SSE refresh detection (default 2000ms). */
+  ssePollMs?: number
 }
 
 function timingSafeEqualStr(a: string, b: string): boolean {
@@ -91,21 +93,62 @@ function kv(list) { const t = document.createElement('table'); for (const [k, v]
 async function renderTokens() {
   const d = await get('/report');
   main.innerHTML = '';
+  const injected = d.injectedTokens || 0;
+  const measured = d.measuredTokens || 0;
+  const overhead = typeof d.overheadRatio === 'number'
+    ? (d.overheadRatio * 100).toFixed(1) + '% of measured'
+    : (measured > 0 ? (injected / measured * 100).toFixed(1) + '% of measured' : 'n/a');
+  const sourceRows = Object.entries(d.injectedBySource || {}).sort((a, b) => b[1] - a[1]);
   main.appendChild(section('Tokens', kv([
     ['sessions', d.totalSessions], ['measured', d.measuredTokens + ' tok'],
     ['estimated', d.estimatedTokens + ' tok'],
+    ['injected by openwolf', injected + ' tok'],
+    ['overhead vs measured', overhead],
+    ...sourceRows.map(([source, tokens]) => ['injected · ' + source, tokens + ' tok']),
     ...(d.sessions || []).slice(-5).map(s => ['session ' + String(s.session_id).slice(0, 8), (s.measured_tokens ?? 0) + ' tok · ' + (s.agent ?? '')]),
   ])));
 }
 async function renderHealth() {
-  const d = await get('/status');
+  const d = await get('/context-health');
   main.innerHTML = '';
+  const s = d.scan || {};
   main.appendChild(section('Context health', kv([
-    ['scan', d.lastScanned || 'never'], ['files', d.totalFiles], ['lines', d.totalLines],
-    ['git HEAD', (d.gitHead || '').slice(0, 8)], ['head moved', d.gitHeadMoved ? '⚠ yes' : 'no'],
-    ['staleness', d.staleReason || 'fresh'],
-    ['digest budget', d.digestBudget + ' tok'],
+    ['status', d.ok ? 'healthy' : 'attention'],
+    ['scan', s.lastScanned || 'never'],
+    ['scan age', (typeof s.ageHours === 'number') ? s.ageHours + 'h' : 'n/a'],
+    ['fresh', s.fresh ? 'yes' : 'no'],
+    ['files', s.totalFiles], ['lines', s.totalLines],
+    ['git HEAD moved', s.gitHeadMoved ? '⚠ yes' : 'no'],
+    ['staleness', s.staleReason || 'none'],
+    ['partial scan', s.partial ? '⚠ yes' : 'no'],
   ])));
+  const b = d.budgets || {};
+  const st = b.state || {};
+  main.appendChild(section('Budgets', kv([
+    ['digest budget', b.digestTokens + ' tok'],
+    ['rescan interval', b.rescanIntervalHours + 'h'],
+    ['STATUS.md', st.statusTokens + ' / ' + st.statusBudgetTokens + ' tok' + (st.statusOverBudget ? ' ⚠ over' : '')],
+    ['next phase filled', (d.handoff && d.handoff.nextPhaseFilled) ? 'yes' : 'no'],
+  ])));
+  const inj = d.injection || {};
+  const sourceRows = Object.entries(inj.bySource || {}).sort((a, b) => b[1] - a[1]);
+  const injRows = [
+    ['injected tokens', (inj.injectedTokens || 0) + ' tok'],
+    ['measured tokens', (inj.measuredTokens || 0) + ' tok'],
+    ['overhead ratio', typeof inj.overheadRatio === 'number' ? (inj.overheadRatio * 100).toFixed(1) + '%' : 'n/a'],
+  ];
+  for (const row of sourceRows) injRows.push(['source · ' + row[0], row[1] + ' tok']);
+  main.appendChild(section('Injection overhead', kv(injRows)));
+  const ses = d.sessions || {};
+  main.appendChild(section('Sessions', kv([
+    ['sessions', ses.total], ['ledger rows', ses.tracked],
+    ['state files', ses.stateFiles], ['latest state', ses.latestStateAt || 'never'],
+  ])));
+  const warnBox = document.createElement('div');
+  const warnings = d.warnings || [];
+  if (warnings.length) { for (const line of warnings) warnBox.appendChild(el('div', '⚠ ' + line, 'warn')); }
+  else warnBox.appendChild(el('div', 'no warnings', 'ok'));
+  main.appendChild(section('Warnings', warnBox));
 }
 async function renderAnatomy() {
   const d = await get('/anatomy');
@@ -131,9 +174,9 @@ async function renderActivity() {
   main.innerHTML = '';
   const list = document.createElement('div');
   // Parse memory.md table rows without backticks: | time | action | files | outcome | tokens |
-  for (const row of (d.markdown || '').split('\n')) {
+  for (const row of (d.markdown || '').split('\\n')) {
     const parts = row.split('|').map((s) => s.trim());
-    if (parts.length >= 6 && /^\d{4}-\d{2}-\d{2}/.test(parts[1] || '')) {
+    if (parts.length >= 6 && /^\\d{4}-\\d{2}-\\d{2}/.test(parts[1] || '')) {
       list.appendChild(el('div', parts[1] + '  ' + parts[2] + '  ' + parts[3] + '  (' + parts[4] + ')', 'muted'));
     }
   }
@@ -199,6 +242,62 @@ try {
 `
 }
 
+/** Injection overhead ratio above which context health warns (25% of measured). */
+const OVERHEAD_WARN_RATIO = 0.25
+
+/** Prefer the lifetime roll-up; fall back to summing retained session rows. */
+function sourceTotals(ledger: Ledger): Record<string, number> {
+  const lifetime = ledger.lifetime.injected_by_source
+  if (lifetime !== undefined && Object.keys(lifetime).length > 0) return lifetime
+  const totals: Record<string, number> = {}
+  for (const session of ledger.sessions) {
+    for (const [source, tokens] of Object.entries(session.injected_by_source ?? {})) {
+      totals[source] = (totals[source] ?? 0) + tokens
+    }
+  }
+  return totals
+}
+
+/** Summarize the STATUS.md handoff for the context-health endpoint. */
+function statusHandoffSummary(markdown: string, budgetTokens: number): {
+  present: boolean
+  nextPhaseFilled: boolean
+  tokens: number
+  overBudget: boolean
+} {
+  const present = markdown.trim() !== ''
+  const section = extractSection(parseFrontmatter(markdown).body, /^## 🚀/)
+  const body = section.split(/\r?\n/).slice(1).join('\n').trim()
+  const nextPhaseFilled =
+    body !== '' &&
+    !/^_.*_$/s.test(body) &&
+    !/Describe the next phase here/i.test(body) &&
+    !/^(todo|tbd|placeholder)$/i.test(body)
+  const tokens = present ? estimateTokens(markdown, 'prose') : 0
+  return { present, nextPhaseFilled, tokens, overBudget: present && tokens > budgetTokens }
+}
+
+/** Count per-session state files and report the most recent activity. */
+async function summarizeSessionState(brain: WolfBrain): Promise<{ stateFiles: number; latestStateAt: string | null }> {
+  const dir = join(brain.dir, 'hooks/sessions')
+  let stateFiles = 0
+  let latest = 0
+  try {
+    for (const name of await readdir(dir)) {
+      if (!name.endsWith('.json')) continue
+      stateFiles += 1
+      try {
+        latest = Math.max(latest, (await stat(join(dir, name))).mtimeMs)
+      } catch {
+        // file removed between readdir and stat
+      }
+    }
+  } catch {
+    // no sessions directory yet
+  }
+  return { stateFiles, latestStateAt: latest > 0 ? new Date(latest).toISOString() : null }
+}
+
 /** Options for one scan (dashboard reads a fresh snapshot). */
 function scanOptions(): ScanOptions {
   return {
@@ -208,7 +307,7 @@ function scanOptions(): ScanOptions {
     symbolBackend: 'auto',
     symbolThresholdTokens: 500,
     hidden: false,
-    extraIgnore: ['node_modules', '.git', 'dist', 'build', 'coverage', '.venv', '__pycache__', '.next', '.cache', '.turbo', '.idea', '.vscode', 'target', 'out', '*.log', 'AGENTS.md', '.dshwolf'],
+    extraIgnore: [...DEFAULT_IGNORE_PATTERNS, 'AGENTS.md', '.dshwolf'],
     useGitignore: true,
     sortBy: 'path',
   }
@@ -224,17 +323,22 @@ export interface DashboardServer {
 /** Brain files whose changes should push a live `refresh` event. */
 const WATCHED_BRAIN_FILES = [
   'token-ledger.json', 'memory.md', 'STATUS.md', 'buglog.json',
-  'cron-tasks.json', 'anatomy-index.json', 'hooks/_session.json', 'hooks/_scan-state.json',
+  'cron-tasks.json', 'anatomy-index.json', 'hooks/_scan-state.json',
+  'hooks/_session.json', // legacy shared session file, still written by empty-session writes
 ]
+
+/** Brain directories whose file changes push a live `refresh` event. */
+const WATCHED_BRAIN_DIRS = ['hooks/sessions']
 
 /** Brain-file mtime poll interval (the SSE push backend). */
 const SSE_POLL_MS = 2_000
 
 /** Start the dashboard server. Resolves once listening. */
 export async function startDashboard(options: DashboardOptions): Promise<DashboardServer> {
-  const { brain, token, host = '127.0.0.1', port = 3310 } = options
+  const { brain, token, host = '127.0.0.1', port = 3310, ssePollMs = SSE_POLL_MS } = options
   const sseClients = new Set<ServerResponse>()
   const brainMtimes = new Map<string, number>()
+  const brainDirSignatures = new Map<string, string>()
   // Poll the small set of brain files and push a refresh event to every open
   // SSE client whenever an mtime changes (zero-dep change detection).
   const pollBrain = async (): Promise<void> => {
@@ -253,8 +357,38 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
         }
       }
     }
+    // Per-session state lives in hooks/sessions/*.json; watch the directory as
+    // a whole (file count + latest mtime) so writes to any session refresh the
+    // page, including sessions that did not exist when the server started.
+    for (const rel of WATCHED_BRAIN_DIRS) {
+      let signature = ''
+      try {
+        const dir = join(brain.dir, rel)
+        const names = (await readdir(dir)).filter((name) => name.endsWith('.json'))
+        let latest = 0
+        for (const name of names) {
+          try {
+            latest = Math.max(latest, (await stat(join(dir, name))).mtimeMs)
+          } catch {
+            // removed between readdir and stat
+          }
+        }
+        if (names.length > 0) signature = `${names.length}:${latest}`
+      } catch {
+        signature = ''
+      }
+      const previous = brainDirSignatures.get(rel)
+      if (previous !== signature) {
+        brainDirSignatures.set(rel, signature)
+        const changed = signature !== '' || (previous ?? '') !== ''
+        if (changed && sseClients.size > 0) {
+          const data = JSON.stringify({ at: new Date().toISOString(), file: rel })
+          for (const client of sseClients) client.write(`event: refresh\ndata: ${data}\n\n`)
+        }
+      }
+    }
   }
-  const sseTimer = setInterval(() => { void pollBrain() }, SSE_POLL_MS)
+  const sseTimer = setInterval(() => { void pollBrain() }, ssePollMs)
   sseTimer.unref?.() // the listening socket keeps the process alive; never block exit
   const server: Server = createServer(async (req, res) => {
     const respond = (code: number, body: unknown, contentType = 'application/json') => {
@@ -274,11 +408,87 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
       }
       if (pathname === '/api/report') {
         const ledger = await brain.readLedger()
+        const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+        const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
         return respond(200, {
           totalSessions: ledger.lifetime.total_sessions,
-          measuredTokens: ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0),
+          measuredTokens,
           estimatedTokens: ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0),
+          injectedTokens,
+          injectedBySource: sourceTotals(ledger),
+          overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
           sessions: ledger.sessions.slice(-10),
+        })
+      }
+      if (pathname === '/api/context-health') {
+        const [state, config, head, statusMarkdown, ledger, sessionState] = await Promise.all([
+          brain.readScanState(),
+          brain.readConfig(),
+          currentGitHead(brain.root),
+          brain.readStatus(),
+          brain.readLedger(),
+          summarizeSessionState(brain),
+        ])
+        const rescanHours = config.openwolf.anatomy.rescanIntervalHours
+        const staleReason = await anatomyStaleReason(brain, rescanHours)
+        const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+        const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
+        const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+        const bySource = sourceTotals(ledger)
+        const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
+        const statusBudget =
+          config.openwolf.context.state_budgets?.['STATUS.md'] ??
+          config.openwolf.context.sessionDigestBudgetTokens
+        const handoff = statusHandoffSummary(statusMarkdown, statusBudget)
+        const lastScanned = state.last_scanned ?? null
+        const scannedMs = lastScanned !== null ? new Date(lastScanned).getTime() : Number.NaN
+        const ageHours = Number.isFinite(scannedMs) ? Math.max(0, (Date.now() - scannedMs) / 3_600_000) : null
+        const warnings: string[] = []
+        if (lastScanned === null) warnings.push('no code-map scan recorded yet — run a refresh')
+        else if (staleReason !== null) warnings.push(`code map may be stale: ${staleReason}`)
+        if (state.partial === true) warnings.push('the last scan was partial (file cap or skipped files)')
+        if (!handoff.nextPhaseFilled) warnings.push('STATUS.md has no filled "## 🚀 Next phase" handoff yet')
+        if (handoff.overBudget) warnings.push(`STATUS.md is ${handoff.tokens} tokens, over its ${statusBudget}-token budget`)
+        if (overheadRatio !== null && overheadRatio > OVERHEAD_WARN_RATIO) {
+          warnings.push(`injected context is ${Math.round(overheadRatio * 100)}% of measured tokens`)
+        }
+        return respond(200, {
+          ok: warnings.length === 0,
+          status: warnings.length === 0 ? 'healthy' : 'attention',
+          checkedAt: new Date().toISOString(),
+          scan: {
+            lastScanned,
+            ageHours: ageHours === null ? null : Math.round(ageHours * 10) / 10,
+            fresh: lastScanned !== null && staleReason === null,
+            staleReason,
+            gitHead: state.git_head ?? null,
+            gitHeadMoved: state.git_head !== undefined && head !== null && state.git_head !== head,
+            totalFiles: state.total_files ?? 0,
+            totalLines: state.total_lines ?? 0,
+            partial: state.partial === true,
+          },
+          budgets: {
+            digestTokens: config.openwolf.context.sessionDigestBudgetTokens,
+            rescanIntervalHours: rescanHours,
+            perAgent: config.openwolf.context.budgets ?? {},
+            state: {
+              statusTokens: handoff.tokens,
+              statusBudgetTokens: statusBudget,
+              statusOverBudget: handoff.overBudget,
+            },
+          },
+          handoff: {
+            statusPresent: handoff.present,
+            nextPhaseFilled: handoff.nextPhaseFilled,
+          },
+          injection: { injectedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource },
+          sessions: {
+            total: ledger.lifetime.total_sessions,
+            tracked: ledger.sessions.length,
+            stateFiles: sessionState.stateFiles,
+            latestStateAt: sessionState.latestStateAt,
+          },
+          warnings,
         })
       }
       if (pathname === '/api/status') {

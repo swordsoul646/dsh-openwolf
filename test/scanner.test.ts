@@ -1,9 +1,12 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { scanCodebase, summarizeFile, resolveInside, dirsFromFiles } from '../src/scanner.ts'
+import {
+  scanCodebase, summarizeFile, resolveInside, dirsFromFiles, refreshMapFromIndex,
+  mergePartialMap, DEFAULT_IGNORE_PATTERNS,
+} from '../src/scanner.ts'
 import type { ScanOptions } from '../src/types.ts'
 
 const opts: ScanOptions = {
@@ -119,4 +122,67 @@ test('dirsFromFiles aggregates per-directory counts (post-write sync)', () => {
   assert.equal(byPath.get('src')?.bytes, 30)
   assert.equal(byPath.get('src/deep')?.files, 1)
   assert.equal(byPath.get('')?.files, 3)
+})
+
+test('CJK text files record on-disk byte size and are reused by incremental refresh', async () => {
+  const cjkRoot = await mkdtemp(join(tmpdir(), 'openwolf-cjk-'))
+  try {
+    const name = '台词.txt'
+    const content = '第一行台词\n第二行台词\n'
+    await writeFile(join(cjkRoot, name), content, 'utf8')
+    const map = await scanCodebase(cjkRoot, opts)
+    const entry = map.files.find((f) => f.path === name)!
+    const st = await stat(join(cjkRoot, name))
+    assert.equal(entry.size, st.size)
+    assert.equal(entry.size, Buffer.byteLength(content, 'utf8'))
+    assert.equal(entry.tokens, Math.max(1, Math.ceil(entry.size / 4)))
+    assert.equal(map.totalBytes, st.size)
+    const refreshed = await refreshMapFromIndex(
+      cjkRoot,
+      { files: map.files, dirs: map.dirs, totalFiles: map.totalFiles, totalLines: map.totalLines },
+      opts,
+    )
+    assert.equal(refreshed.reused, 1)
+    assert.equal(refreshed.analyzed, 0)
+    assert.equal(refreshed.map.files.find((f) => f.path === name)?.size, st.size)
+  } finally {
+    await rm(cjkRoot, { recursive: true, force: true })
+  }
+})
+
+test('default exclusions cover lockfiles, agent configs and minified artifacts', () => {
+  for (const pattern of ['pnpm-lock.yaml', 'package-lock.json', '*.min.js', '*.map', '.claude', '.codex', '.opencode', '.DS_Store']) {
+    assert.ok(DEFAULT_IGNORE_PATTERNS.includes(pattern), `missing default exclusion ${pattern}`)
+  }
+})
+
+test('scanner skips Python virtualenvs even when the directory name is not .venv', async () => {
+  const venvRoot = await mkdtemp(join(tmpdir(), 'openwolf-venv-'))
+  try {
+    await mkdir(join(venvRoot, 'myenv', 'lib'), { recursive: true })
+    await writeFile(join(venvRoot, 'myenv', 'pyvenv.cfg'), 'home = /usr/bin\n')
+    await writeFile(join(venvRoot, 'myenv', 'lib', 'module.py'), 'def hidden(): pass\n')
+    await writeFile(join(venvRoot, 'main.py'), 'print(1)\n')
+    const map = await scanCodebase(venvRoot, opts)
+    assert.deepEqual(map.files.map((f) => f.path), ['main.py'])
+  } finally {
+    await rm(venvRoot, { recursive: true, force: true })
+  }
+})
+
+test('partial scans merge with the previous index instead of dropping entries', async () => {
+  const partialRoot = await mkdtemp(join(tmpdir(), 'openwolf-partial-'))
+  try {
+    await writeFile(join(partialRoot, 'a.ts'), 'export const a = 1\n')
+    await writeFile(join(partialRoot, 'b.ts'), 'export const b = 2\n')
+    const full = await scanCodebase(partialRoot, opts)
+    const partial = await scanCodebase(partialRoot, { ...opts, maxFiles: 1 })
+    assert.equal(partial.truncated, true)
+    const merged = mergePartialMap(partial, full)
+    assert.equal(merged.files.length, 2)
+    assert.equal(merged.totalFiles, 2)
+    assert.deepEqual(merged.files.map((f) => f.path).sort(), ['a.ts', 'b.ts'])
+  } finally {
+    await rm(partialRoot, { recursive: true, force: true })
+  }
 })

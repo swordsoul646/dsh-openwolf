@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { WolfBrain, isSensitiveFile, estimateTokens, DEFAULT_CONFIG } from '../src/brain.ts'
+import {
+  WolfBrain, isSensitiveFile, estimateTokens, DEFAULT_CONFIG,
+  mergeConfigDefaults, normalizeBuglog,
+} from '../src/brain.ts'
 
 let root = ''
 let brain: WolfBrain
@@ -28,6 +31,62 @@ test('ensure creates the .dshwolf/ layout with defaults', async () => {
   const config = await brain.readConfig()
   assert.equal(config.openwolf.context.sessionDigestBudgetTokens, DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens)
   assert.equal(config.openwolf.anatomy.rescanIntervalHours, 6)
+})
+
+test('readConfig deep-merges defaults into partial or malformed config files', async () => {
+  const cfgPath = join(root, '.dshwolf/config.json')
+  await writeFile(cfgPath, JSON.stringify({
+    openwolf: {
+      context: { budgets: { 'deepseek-flash': 700 } },
+      anatomy: { rescanIntervalHours: 2 },
+      dashboard: { port: 4010 },
+      customFlag: true,
+    },
+  }), 'utf8')
+  const partial = await brain.readConfig()
+  assert.equal(partial.openwolf.context.sessionDigestBudgetTokens, 1500)
+  assert.equal(partial.openwolf.context.budgets?.['deepseek-flash'], 700)
+  assert.equal(partial.openwolf.anatomy.rescanIntervalHours, 2)
+  assert.equal(partial.openwolf.anatomy.symbolThresholdTokens, 500)
+  assert.equal(partial.openwolf.dashboard?.port, 4010)
+  assert.equal((partial.openwolf as unknown as Record<string, unknown>).customFlag, true)
+
+  await writeFile(cfgPath, JSON.stringify({ openwolf: { context: 'broken', anatomy: [] } }), 'utf8')
+  const recovered = await brain.readConfig()
+  assert.equal(recovered.openwolf.context.sessionDigestBudgetTokens, 1500)
+  assert.equal(recovered.openwolf.anatomy.rescanIntervalHours, 6)
+  assert.equal(mergeConfigDefaults(null).openwolf.anatomy.symbolThresholdTokens, 500)
+  await brain.writeConfig(DEFAULT_CONFIG)
+})
+
+test('normalizeBuglog accepts bare arrays and drops malformed entries', () => {
+  const log = normalizeBuglog([
+    { error_message: 'boom', fix: 'guard', file: 'a.ts' },
+    'not an object',
+    { error_message: 42, fix: null },
+    { id: 'keep', error_message: 'x', fix: 'y', at: '2026-01-01T00:00:00.000Z' },
+  ])
+  assert.equal(log.version, 1)
+  assert.equal(log.bugs.length, 2)
+  assert.equal(log.bugs[0]?.error_message, 'boom')
+  assert.equal(log.bugs[1]?.id, 'keep')
+  assert.deepEqual(normalizeBuglog({ version: 2, bugs: 'bad' }), { version: 2, bugs: [] })
+})
+
+test('readBuglog normalizes a bare-array file on disk', async () => {
+  const bugRoot = await mkdtemp(join(tmpdir(), 'openwolf-buglog-'))
+  try {
+    const b = new WolfBrain(bugRoot, '.dshwolf')
+    await b.ensure()
+    await writeFile(join(bugRoot, '.dshwolf/buglog.json'), JSON.stringify([
+      { error_message: 'disk boom', fix: 'disk fix' },
+    ]), 'utf8')
+    const loaded = await b.readBuglog()
+    assert.equal(loaded.bugs.length, 1)
+    assert.equal(loaded.bugs[0]?.error_message, 'disk boom')
+  } finally {
+    await rm(bugRoot, { recursive: true, force: true })
+  }
 })
 
 test('digestBudget falls back to the default and honors per-agent budgets', async () => {
@@ -81,9 +140,38 @@ test('session state read/write', async () => {
     files_written: [], edit_counts: {}, anatomy_hits: 1, anatomy_misses: 0,
     repeated_reads_warned: 1, cerebrum_warnings: 0,
   })
-  const session = await brain.readSession()
+  const session = await brain.readSession('s1')
   assert.equal(session.files_read['src/a.ts']?.count, 2)
   assert.equal(session.anatomy_hits, 1)
+})
+
+test('session state is isolated per session id and keeps legacy fallback', async () => {
+  await brain.writeSession({
+    session_id: 'iso-a', started: new Date().toISOString(),
+    files_read: { 'a.ts': { count: 1, tokens: 10, first_read: new Date().toISOString() } },
+    files_written: [], edit_counts: {}, anatomy_hits: 1, anatomy_misses: 0,
+    repeated_reads_warned: 0, repeated_reads_blocked: 0, cerebrum_warnings: 0,
+  })
+  await brain.writeSession({
+    session_id: 'iso-b', started: new Date().toISOString(),
+    files_read: { 'b.ts': { count: 1, tokens: 20, first_read: new Date().toISOString() } },
+    files_written: [], edit_counts: {}, anatomy_hits: 0, anatomy_misses: 1,
+    repeated_reads_warned: 0, repeated_reads_blocked: 0, cerebrum_warnings: 0,
+  })
+  const a = await brain.readSession('iso-a')
+  const b = await brain.readSession('iso-b')
+  assert.ok(a.files_read['a.ts'])
+  assert.equal(a.files_read['b.ts'], undefined)
+  assert.ok(b.files_read['b.ts'])
+  assert.equal(b.files_read['a.ts'], undefined)
+  assert.equal(a.repeated_reads_blocked, 0)
+})
+
+test('updateSession serializes concurrent read-modify-write updates', async () => {
+  await Promise.all(Array.from({ length: 12 }, () =>
+    brain.updateSession('conc', (state) => { state.anatomy_hits += 1 })))
+  const state = await brain.readSession('conc')
+  assert.equal(state.anatomy_hits, 12)
 })
 
 test('writeSession prunes stale read tracking and caps written log', async () => {
@@ -100,7 +188,7 @@ test('writeSession prunes stale read tracking and caps written log', async () =>
     edit_counts: { 'old.ts': 3, 'recent.ts': 1 },
     anatomy_hits: 0, anatomy_misses: 0, repeated_reads_warned: 0, cerebrum_warnings: 0,
   })
-  const session = await brain.readSession()
+  const session = await brain.readSession('prune')
   assert.ok(session.files_read['recent.ts'], 'recent read kept')
   assert.equal(session.files_read['old.ts'], undefined, '>24h read dropped')
   assert.equal(session.files_read['bad-date.ts'], undefined, 'unparseable read dropped')
@@ -140,6 +228,26 @@ test('recordSessionUsage upserts by session id', async () => {
   assert.equal(ledger.sessions.length, 2)
   const s1 = ledger.sessions.find((s) => s.session_id === 'sess-1')
   assert.equal(s1?.measured_tokens, 2500)
+})
+
+test('recordInjection accounts overhead per session and source', async () => {
+  const ledgerRoot = await mkdtemp(join(tmpdir(), 'openwolf-injection-'))
+  try {
+    const b = new WolfBrain(ledgerRoot, '.dshwolf')
+    await b.ensure()
+    await b.recordInjection('inj-session', 'session_digest', 100)
+    await b.recordInjection('inj-session', 'anatomy_hint', 50)
+    await b.recordInjection('inj-session', 'session_digest', 25)
+    const ledger = await b.readLedger()
+    const session = ledger.sessions.find((s) => s.session_id === 'inj-session')!
+    assert.equal(session.injected_tokens, 175)
+    assert.equal(session.injected_by_source?.session_digest, 125)
+    assert.equal(session.injected_by_source?.anatomy_hint, 50)
+    assert.equal(ledger.lifetime.injected_tokens, 175)
+    assert.equal(ledger.lifetime.injected_by_source?.session_digest, 125)
+  } finally {
+    await rm(ledgerRoot, { recursive: true, force: true })
+  }
 })
 
 test('ledger caps retained rows at 500 while the counter keeps counting', async () => {

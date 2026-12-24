@@ -7,12 +7,13 @@
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { isIgnored, loadRootGitignore, compilePatterns, type IgnoreContext } from './ignore.ts'
 import { detectLang, extractSymbolHits, firstMeaningfulLine, isBinary } from './symbols.ts'
 import { describeFile } from './description.ts'
 import { extractSymbolsLezer, lezerAvailableFor } from './lezer.ts'
 import { isSensitiveFile } from './brain.ts'
+import { applyImportGraph, extractImportSpecifiers, sha256Hex } from './query.ts'
 import type { CodeMap, DirEntry, FileDigest, FileEntry, ScanOptions, SymbolLine } from './types.ts'
 
 /** POSIX-ify a relative path. */
@@ -23,6 +24,25 @@ export function toPosix(relPath: string): string {
 const MAX_SYMBOLS_PER_FILE = 16
 const SUMMARY_MAX_LEN = 140
 const PREVIEW_DEFAULT_BYTES = 4096
+
+/** Built-in scan exclusions shared by the plugin, dashboard and CLI. */
+export const DEFAULT_IGNORE_PATTERNS = [
+  'node_modules', '.git', 'dist', 'build', 'coverage', '.venv', '__pycache__',
+  '.next', '.cache', '.turbo', '.idea', '.vscode', 'target', 'out', '*.log',
+  '.gradle', 'site-packages', '.DS_Store', '*.lock', 'package-lock.json',
+  'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', '*.min.js', '*.min.css', '*.map',
+  '*.tsbuildinfo', '.claude', '.codex', '.opencode', '.gemini', '.cursor',
+]
+
+/** Python virtualenvs are identifiable by pyvenv.cfg under any directory name. */
+async function isVirtualenvDir(dirAbs: string): Promise<boolean> {
+  try {
+    await stat(`${dirAbs}/pyvenv.cfg`)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** Build the ignore context for one scan. */
 export async function buildIgnoreContext(root: string, opts: ScanOptions): Promise<IgnoreContext> {
@@ -45,9 +65,18 @@ function enrichHits(text: string, hits: Array<{ name: string; line: number }>, t
       name: h.name,
       line: h.line,
       endLine,
-      tokens: Math.max(1, Math.ceil(body.length / 4)),
+      tokens: Math.max(1, Math.ceil(Buffer.byteLength(body, 'utf8') / 4)),
+      ...(signatureAt(lines, h.line) !== undefined ? { signature: signatureAt(lines, h.line) } : {}),
     }
   })
+}
+
+function signatureAt(lines: string[], line: number): string | undefined {
+  const raw = lines[line - 1]
+  if (raw === undefined) return undefined
+  const signature = raw.trim().replace(/\s+/g, ' ')
+  if (signature === '') return undefined
+  return signature.length > 140 ? `${signature.slice(0, 139)}…` : signature
 }
 
 /** Extract symbol hits via the configured backend. */
@@ -57,11 +86,18 @@ async function extractHits(filePath: string, text: string, opts: ScanOptions): P
   const backend = opts.symbolBackend ?? 'auto'
   // OpenWolf parity: symbol-index only files above the token threshold — the
   // lezer parse is CPU-bound, so small files use the cheap regex backend.
-  const underThreshold = text.length < (opts.symbolThresholdTokens ?? 500) * 4
+  const underThreshold = Buffer.byteLength(text, 'utf8') < (opts.symbolThresholdTokens ?? 500) * 4
   if (backend === 'lezer' || (backend === 'auto' && lezerAvailableFor(filePath) && !underThreshold)) {
     const lezerHits = await extractSymbolsLezer(text, filePath, MAX_SYMBOLS_PER_FILE)
     if (lezerHits.length > 0) {
-      return lezerHits.map((h) => ({ name: h.name, line: h.line, endLine: h.endLine, tokens: h.tokens }))
+      const lines = text.split(/\r?\n/)
+      return lezerHits.map((h) => {
+        const signature = signatureAt(lines, h.line)
+        return {
+          name: h.name, line: h.line, endLine: h.endLine, tokens: h.tokens,
+          ...(signature !== undefined ? { signature } : {}),
+        }
+      })
     }
     // A grammar exists but found nothing (unsupported constructs): fall back.
   }
@@ -70,7 +106,7 @@ async function extractHits(filePath: string, text: string, opts: ScanOptions): P
 }
 
 /** Analyze one file's content into a {@link FileEntry}. */
-async function analyzeText(filePath: string, text: string, mtimeMs: number, opts: ScanOptions): Promise<FileEntry> {
+async function analyzeText(filePath: string, text: string, mtimeMs: number, opts: ScanOptions, size: number): Promise<FileEntry> {
   const lang = detectLang(filePath)
   const lines = text.split(/\r?\n/).length - 1
   // Language-aware description (exports/routes/schema/docstring) with a
@@ -80,13 +116,16 @@ async function analyzeText(filePath: string, text: string, mtimeMs: number, opts
   const symbols = symbolLines.map((h) => h.name)
   return {
     path: filePath,
-    size: text.length,
+    size,
     lines,
     symbols,
     symbolLines,
     summary,
     lang,
-    tokens: Math.max(1, Math.ceil(text.length / 4)),
+    tokens: Math.max(1, Math.ceil(size / 4)),
+    // Raw specifiers are resolved against the full scanned set afterwards.
+    importSpecifiers: extractImportSpecifiers(text, lang),
+    imports: [],
     mtimeMs,
     skipped: false,
   }
@@ -106,9 +145,11 @@ export async function analyzeFile(filePath: string, size: number, mtimeMs: numbe
     return { path: filePath, size, lines: 0, symbols: [], summary: '[unreadable]', lang, tokens, mtimeMs, skipped: true }
   }
   if (isBinary(buf)) {
-    return { path: filePath, size: buf.length, lines: 0, symbols: [], summary: '[binary]', lang: 'binary', tokens, mtimeMs, skipped: true }
+    return { path: filePath, size: buf.length, lines: 0, symbols: [], summary: '[binary]', lang: 'binary', tokens, hash: sha256Hex(buf), mtimeMs, skipped: true }
   }
-  return analyzeText(filePath, buf.toString('utf8'), mtimeMs, opts)
+  const entry = await analyzeText(filePath, buf.toString('utf8'), mtimeMs, opts, size)
+  entry.hash = sha256Hex(buf)
+  return entry
 }
 
 /** Bounded-concurrency map over an async mapper (worker pool). */
@@ -146,7 +187,11 @@ export async function walkFiles(root: string, opts: ScanOptions): Promise<string
     for (const entry of entries) {
       const rel = dirRel === '' ? entry.name : `${dirRel}/${entry.name}`
       if (isIgnored(rel, entry.isDirectory(), ignore)) continue
-      if (entry.isDirectory()) stack.push({ dirAbs: `${dirAbs}/${entry.name}`, dirRel: rel })
+      if (entry.isDirectory()) {
+        const childAbs = `${dirAbs}/${entry.name}`
+        if (await isVirtualenvDir(childAbs)) continue
+        stack.push({ dirAbs: childAbs, dirRel: rel })
+      }
       else if (entry.isFile()) {
         if (isSensitiveFile(rel)) continue // secrets never enter the index
         out.push(toPosix(rel))
@@ -205,7 +250,9 @@ export async function refreshMapFromIndex(
     return entry
   })
   const analyzedByPath = new Map(analyzedEntries.map((e) => [e.path, e]))
-  const files: FileEntry[] = work.map((w) => w.entry ?? analyzedByPath.get(w.rel)!).filter((e) => e !== undefined)
+  const files: FileEntry[] = applyImportGraph(
+    work.map((w) => w.entry ?? analyzedByPath.get(w.rel)!).filter((e) => e !== undefined),
+  )
   const analyzed = analyzedEntries.length
   const totalLines = files.reduce((s, f) => s + f.lines, 0)
   const totalBytes = files.reduce((s, f) => s + f.size, 0)
@@ -258,7 +305,9 @@ export async function scanCodebase(root: string, opts: ScanOptions): Promise<Cod
       const rel = dirRel === '' ? entry.name : `${dirRel}/${entry.name}`
       if (isIgnored(rel, entry.isDirectory(), ignore)) continue
       if (entry.isDirectory()) {
-        stack.push({ dirAbs: `${dirAbs}/${entry.name}`, dirRel: rel })
+        const childAbs = `${dirAbs}/${entry.name}`
+        if (await isVirtualenvDir(childAbs)) continue
+        stack.push({ dirAbs: childAbs, dirRel: rel })
       } else if (entry.isFile()) {
         if (isSensitiveFile(rel)) continue // secrets never enter the index
         if (scanned >= opts.maxFiles) {
@@ -283,7 +332,7 @@ export async function scanCodebase(root: string, opts: ScanOptions): Promise<Cod
       return entry
     }),
   )
-  const files = analyzed.filter((e): e is FileEntry => e !== undefined)
+  const files = applyImportGraph(analyzed.filter((e): e is FileEntry => e !== undefined))
   let totalLines = 0
   let totalBytes = 0
   for (const f of files) {
@@ -333,6 +382,28 @@ export function dirsFromFiles(files: FileEntry[]): DirEntry[] {
   return [...dirAgg.entries()]
     .map(([path, agg]) => ({ path, files: agg.files, lines: agg.lines, bytes: agg.bytes }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
+
+/**
+ * Merge a partial scan (file cap reached or files skipped) with the previous
+ * durable index so unscanned entries survive; totals and directory aggregates
+ * are recomputed from the merged file list.
+ */
+export function mergePartialMap(map: CodeMap, previous: Pick<CodeMap, 'files'>): CodeMap {
+  const seen = new Set(map.files.map((f) => f.path))
+  // Re-resolve imports against the merged set (a capped scan may not have seen
+  // every target) without mutating the caller's entries.
+  const files = applyImportGraph(
+    [...map.files, ...previous.files.filter((f) => !seen.has(f.path))].map((f) => ({ ...f })),
+  )
+  return {
+    ...map,
+    files,
+    dirs: dirsFromFiles(files),
+    totalFiles: files.length,
+    totalLines: files.reduce((sum, f) => sum + f.lines, 0),
+    totalBytes: files.reduce((sum, f) => sum + f.size, 0),
+  }
 }
 
 /**
@@ -387,9 +458,12 @@ export async function summarizeFile(root: string, relPath: string, opts: ScanOpt
  */
 export function resolveInside(root: string, relPath: string): string | null {
   if (relPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(relPath)) return null
-  const parts = relPath.split(/[\\/]+/)
-  if (parts.some((p) => p === '..')) return null
-  const abs = `${root.replace(/[\\/]+$/, '')}/${parts.join('/')}`
-  if (abs !== root && !abs.startsWith(`${root.replace(/[\\/]+$/, '')}/`)) return null
-  return abs
+  // Reject parent segments before normalization: a path that "resolves back
+  // inside" is still a traversal attempt and must not be treated as safe.
+  if (relPath.split(/[\\/]+/).some((part) => part === '..')) return null
+  const base = resolve(root)
+  const abs = resolve(base, relPath)
+  const rel = relative(base, abs)
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null
+  return `${root.replace(/[\\/]+$/, '')}/${rel.split(/[\\/]+/).join('/')}`
 }

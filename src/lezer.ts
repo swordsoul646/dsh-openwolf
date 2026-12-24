@@ -163,7 +163,7 @@ function collectTopLevel(root: unknown, text: string, lineStarts: number[], max:
       name,
       line: lineOf(lineStarts, node.from),
       endLine: lineOf(lineStarts, node.to),
-      tokens: Math.max(1, Math.ceil((node.to - node.from) / 4)),
+      tokens: Math.max(1, Math.ceil(Buffer.byteLength(text.slice(node.from, node.to), 'utf8') / 4)),
     })
   } while (cur.nextSibling())
   return hits

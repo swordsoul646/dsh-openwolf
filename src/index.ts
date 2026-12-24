@@ -5,16 +5,16 @@
  *
  * - `.dshwolf/` brain directory per workspace (STATUS, cerebrum, memory, buglog,
  *   token ledger, session state) — see {@link module:dsh-openwolf/brain}.
- * - Session digest injected on `agent/session-start` via `agent.inject()`
- *   (STATUS 🚀 + Do-Not-Repeat + recent bugs + anatomy pointer, budget-capped)
- *   with a git-HEAD staleness warning; compaction survival via the `compact`
- *   source.
- * - Read interception on `tools/post-execute`: repeated-read warnings and
- *   anatomy hints with symbol line ranges for offset/limit reads.
- * - Write interception: action log + session tracking + single-file index
- *   refresh.
+ * - Progressive session digest injected on `agent/created` (DSH >= 0.4) or its
+ *   older `agent/session-start` counterpart via `agent.inject()`: state-file
+ *   index, filled STATUS, top rules, `always` files and the OPENWOLF.md
+ *   operating protocol; compaction survival via the `compact` source.
+ * - Read/write interception on `tools/post-execute`: anatomy hints, ranged-read
+ *   awareness, duplicate-read warn/deny modes, per-session state, and single
+ *   file index refresh. Bash output governance uses the pre-cache original.
  * - Tools: `wolf_map`, `wolf_file`, `wolf_refresh` (v0.1) plus `wolf_init`,
- *   `wolf_status`, `wolf_learn`, `wolf_bug`, `wolf_report`.
+ *   `wolf_scan`, `wolf_status`, `wolf_learn`, `wolf_bug`, `wolf_report`,
+ *   `wolf_schedule`.
  *
  * Independent MIT implementation; the AGPL reference is used only as a
  * behavioral spec.
@@ -23,14 +23,24 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent'
 import { defineTool, type PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
 import { watch, type FSWatcher } from 'chokidar'
-import { scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex } from './scanner.ts'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import {
+  scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
+  DEFAULT_IGNORE_PATTERNS,
+} from './scanner.ts'
 import { injectBlock, renderMap } from './render.ts'
-import { WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR } from './brain.ts'
-import { buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, type TokenEstimator } from './digest.ts'
+import { WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens } from './brain.ts'
+import {
+  buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, extractTopRules, type TokenEstimator,
+} from './digest.ts'
+import { applyImportGraph } from './query.ts'
+import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
 import type { CodeMap, FileEntry, ScanOptions, SymbolBackend } from './types.ts'
@@ -83,6 +93,18 @@ export interface Config {
   digestEnabled: boolean
   /** Intercept `read` tool calls (repeated-read warnings + anatomy hints). */
   interceptReads: boolean
+  /** Repeated full-file reads: `warn` (default), `deny` (block before read), or `off`. */
+  duplicateReadMode: 'warn' | 'deny' | 'off'
+  /** Re-inject the top Do-Not-Repeat rules every N tool calls (0 disables). */
+  reinjectionInterval: number
+  /** Bash/winbash output governance: off, suggest, or on. */
+  bashOutputMode: 'off' | 'suggest' | 'on'
+  /** Minimum original output size before Bash condensation is considered. */
+  bashOutputThresholdTokens: number
+  /** Minimum fraction of output tokens that must be saved before replacement. */
+  bashOutputMinSavingsRatio: number
+  /** Optional per-family overrides for Bash governance. */
+  bashOutputFamilies: Record<string, 'off' | 'suggest' | 'on'>
   /** Intercept `write`/`edit` tool calls (action log + session tracking). */
   interceptWrites: boolean
   /** Snapshot session state on compaction (survival belt-and-braces). */
@@ -102,10 +124,7 @@ export const Config: Schema<Config> = Schema.object({
   injectAgentsMd: Schema.boolean().default(true),
   agentsMdFile: Schema.string().default('AGENTS.md'),
   useGitignore: Schema.boolean().default(true),
-  ignore: Schema.array(String).default([
-    'node_modules', '.git', 'dist', 'build', 'coverage', '.venv', '__pycache__',
-    '.next', '.cache', '.turbo', '.idea', '.vscode', 'target', 'out', '*.log',
-  ]),
+  ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]),
   hidden: Schema.boolean().default(false),
   symbols: Schema.boolean().default(true),
   symbolBackend: Schema.union(['auto', 'regex', 'lezer']).default('auto'),
@@ -118,6 +137,12 @@ export const Config: Schema<Config> = Schema.object({
   symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(500),
   digestEnabled: Schema.boolean().default(true),
   interceptReads: Schema.boolean().default(true),
+  duplicateReadMode: Schema.union(['warn', 'deny', 'off']).default('warn'),
+  reinjectionInterval: Schema.number().min(0).max(10_000).default(25),
+  bashOutputMode: Schema.union(['off', 'suggest', 'on']).default('on'),
+  bashOutputThresholdTokens: Schema.number().min(100).max(1 << 20).default(2000),
+  bashOutputMinSavingsRatio: Schema.number().min(0).max(0.95).default(0.3),
+  bashOutputFamilies: Schema.dict(Schema.union(['off', 'suggest', 'on'])).default({}),
   interceptWrites: Schema.boolean().default(true),
   compactionSurvival: Schema.boolean().default(true),
   skillsEnabled: Schema.boolean().default(true),
@@ -206,6 +231,8 @@ export function apply(ctx: Context, config: Config) {
   const cache = new Map<string, CacheEntry>()
   const brains = new Map<string, WolfBrain>()
   const timers = new Set<NodeJS.Timeout>()
+  const toolCallCounts = new Map<string, number>()
+  const selfReadWarned = new Map<string, Set<string>>()
   const opts = scanOptionsOf(config)
 
   /** The brain for a workspace root (lazy-created). */
@@ -223,16 +250,25 @@ export function apply(ctx: Context, config: Config) {
 
   /** Refresh the cached map for a root, pin scan state, then re-inject AGENTS.md. */
   const refresh = async (root: string): Promise<{ map: CodeMap; injected: boolean; agentsMd: string | null; injectedBytes: number }> => {
-    const map = await scanCodebase(root, opts)
+    const scanned = await scanCodebase(root, opts)
+    const brain = await brainOf(root)
+    const partial = scanned.truncated || scanned.skippedFiles > 0
+    let map = scanned
+    if (partial && brain !== null) {
+      const existing = await brain.readAnatomyIndex()
+      if (existing !== null && existing.files.length > 0) {
+        map = mergePartialMap(scanned, existing)
+      }
+    }
     const prev = cache.get(root)
     cache.set(root, { map, watcher: prev?.watcher ?? null })
-    const brain = await brainOf(root)
     if (brain !== null) {
       await brain.writeScanState({
         last_scanned: new Date().toISOString(),
         git_head: (await currentGitHead(root)) ?? undefined,
         total_files: map.totalFiles,
         total_lines: map.totalLines,
+        ...(partial ? { partial: true } : {}),
       })
       // Keep the human-readable index view in sync (additive absorb on edits).
       await brain.syncAnatomy(map)
@@ -294,8 +330,9 @@ export function apply(ctx: Context, config: Config) {
       if (idx !== -1) {
         const files = [...entry.map.files]
         files[idx] = updated
+        const withImports = applyImportGraph(files)
         // Keep per-directory aggregates in sync with the patched file list.
-        cache.set(root, { ...entry, map: { ...entry.map, files, dirs: dirsFromFiles(files) } })
+        cache.set(root, { ...entry, map: { ...entry.map, files: withImports, dirs: dirsFromFiles(withImports) } })
       }
     } catch {
       // best-effort single-file refresh
@@ -335,22 +372,30 @@ export function apply(ctx: Context, config: Config) {
     timers.add(timer)
   }
 
-  // ── session digest injection (agent/session-start) ────────────────────
-  ctx.on('agent/session-start', async ({ agent, source }) => {
+  // ── session digest injection ──────────────────────────────────────────
+  // DSH >= 0.4 publishes `agent/created` (serial and awaited, carrying `source`)
+  // and no longer emits `agent/session-start`; older releases only emit the
+  // latter. Digest each agent once, whichever event arrives first.
+  const digestedAgents = new WeakSet<object>()
+  const injectSessionDigest = async (agent: Agent, source: SessionStartSource): Promise<void> => {
     if (!config.digestEnabled) return
+    if (digestedAgents.has(agent)) return
+    digestedAgents.add(agent)
     const root = agent.session?.header?.cwd ?? process.cwd()
     const brain = await brainOf(root)
     if (brain === null) return
+    const sessionId = String(agent.id ?? (agent.session as { id?: unknown } | undefined)?.id ?? '')
+    toolCallCounts.delete(sessionId)
+    selfReadWarned.delete(sessionId)
     try {
       if (source === 'compact') {
         // Compaction survival: resurface in-flight session state.
-        const session = await brain.readSession()
+        const session = await brain.readSession(sessionId)
         const files = [...new Set(session.files_written.map((w) => w.file))].slice(-15)
         if (files.length > 0) {
-          agent.inject(wolfMessage(
-            `## Session in progress (context was just compacted)\nFiles already modified this session: ${files.join(', ')}. Do not re-read them wholesale — check .dshwolf/memory.md for what was done.`,
-            agent.session,
-          ))
+          const text = `## Session in progress (context was just compacted)\nFiles already modified this session: ${files.join(', ')}. Do not re-read them wholesale — check .dshwolf/memory.md for what was done.`
+          agent.inject(wolfMessage(text, agent.session))
+          await recordInjection(brain, sessionId, 'compaction_restore', text)
         }
         return
       }
@@ -374,6 +419,7 @@ export function apply(ctx: Context, config: Config) {
       const digest = await buildSessionDigestWithWarning(brain, budget, config.rescanIntervalHours, estimate)
       if (digest !== '') {
         agent.inject(wolfMessage(digest, agent.session))
+        await recordInjection(brain, sessionId, 'session_digest', digest)
       }
       // Housekeeping reminders: nudge the model to keep the brain fed.
       try {
@@ -391,14 +437,16 @@ export function apply(ctx: Context, config: Config) {
           reminders.push('📋 .dshwolf/buglog.json is empty. Log any bugs you find or fix with wolf_bug.')
         }
         if (reminders.length > 0) {
-          agent.inject(wolfMessage(reminders.join('\n'), agent.session))
+          const reminderText = reminders.join('\n')
+          agent.inject(wolfMessage(reminderText, agent.session))
+          await recordInjection(brain, sessionId, 'housekeeping_reminder', reminderText)
         }
       } catch {
         // best-effort
       }
       // Reset per-session read/write tracking for a fresh session.
       await brain.writeSession({
-        session_id: agent.id ?? '',
+        session_id: sessionId,
         started: new Date().toISOString(),
         files_read: {},
         files_written: [],
@@ -406,11 +454,23 @@ export function apply(ctx: Context, config: Config) {
         anatomy_hits: 0,
         anatomy_misses: 0,
         repeated_reads_warned: 0,
+        repeated_reads_blocked: 0,
         cerebrum_warnings: 0,
+        state_budget_warned: {},
       })
     } catch {
       // injection is best-effort; never break the session lifecycle
     }
+  }
+  ctx.on('agent/created', async (payload) => {
+    const created = payload as { agent: Agent; source?: SessionStartSource }
+    // Older DSH emits agent/created without a source and follows it with
+    // agent/session-start; let that event handle those releases.
+    if (created.source === undefined) return
+    await injectSessionDigest(created.agent, created.source)
+  })
+  ctx.on('agent/session-start', async ({ agent, source }) => {
+    await injectSessionDigest(agent, source)
   })
 
   // ── compaction snapshot + token ledger (session/event) ────────────────
@@ -432,7 +492,7 @@ export function apply(ctx: Context, config: Config) {
     if (type === 'compaction/start') {
       if (!config.compactionSurvival) return
       try {
-        await brain.snapshotPrecompact(await brain.readSession(), 'auto')
+        await brain.snapshotPrecompact(await brain.readSession(sessionId), 'auto')
       } catch (err: unknown) {
         console.warn(`[dsh-openwolf] compaction snapshot failed: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -468,38 +528,203 @@ export function apply(ctx: Context, config: Config) {
     }
   })
 
+  const agentSessionId = (agent: { id?: unknown; session?: { id?: unknown } } | undefined): string =>
+    String(agent?.id ?? agent?.session?.id ?? '')
+
+  const readMtimeMs = async (root: string, rel: string): Promise<number | undefined> => {
+    try {
+      return (await stat(`${root.replace(/[\\/]+$/, '')}/${rel}`)).mtimeMs
+    } catch {
+      return undefined
+    }
+  }
+
+  const isRangedRead = (args: { offset?: unknown; limit?: unknown }): boolean =>
+    args.offset !== undefined || args.limit !== undefined
+
+  const hadFullRead = (prev: { full?: boolean; ranged?: number } | undefined): boolean =>
+    prev !== undefined && (prev.full === true || (prev.full === undefined && (prev.ranged ?? 0) === 0))
+
+  /**
+   * Resolve a tool's file path into a workspace-relative POSIX path, rejecting
+   * anything outside the root. The lexical check matches the upstream path
+   * containment; a realpath fallback proves symlinks do not escape the root.
+   */
+  const trackablePath = async (root: string, filePath: string): Promise<string | null> => {
+    const base = resolve(root)
+    const abs = resolve(base, filePath)
+    const escapes = (rel: string): boolean =>
+      rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+    const lexicalRel = relative(base, abs)
+    if (escapes(lexicalRel)) return null
+    const lexical = lexicalRel.split(/[\\/]+/).join('/')
+    try {
+      const realBase = await realpath(base)
+      const realAbs = await realpath(abs)
+      const realRel = relative(realBase, realAbs)
+      if (escapes(realRel)) return null
+      return realRel.split(/[\\/]+/).join('/')
+    } catch {
+      return lexical
+    }
+  }
+
+  /** Warn once per session when STATUS.md / cerebrum.md exceeds its token budget. */
+  const stateBudgetWarning = async (
+    brain: WolfBrain,
+    agent: { id?: unknown; session?: { id?: unknown } } | undefined,
+    file: 'STATUS.md' | 'cerebrum.md',
+    text: string,
+  ): Promise<string | undefined> => {
+    const budget = await brain.stateBudgetTokens(file)
+    const tokens = estimateTokens(text, 'prose')
+    if (tokens <= budget) return undefined
+    const sessionId = agentSessionId(agent)
+    const first = sessionId === ''
+      ? true
+      : await brain.updateSession(sessionId, (state) => {
+          const warned = state.state_budget_warned ?? (state.state_budget_warned = {})
+          if (warned[file] === true) return false
+          warned[file] = true
+          return true
+        })
+    if (!first) return undefined
+    return `⚠ .dshwolf/${file} is ~${tokens} tokens (budget ${budget}). Consider trimming; this warning fires once per session.`
+  }
+
+  const estimateInjectedTokens = (text: string): number => {
+    try {
+      const meter = ctx.get('tokenMeter') as
+        | { estimateMessage?: (m: { role: string; content: Array<{ type: string; text: string }> }) => number }
+        | undefined
+      if (meter?.estimateMessage !== undefined) {
+        return meter.estimateMessage({ role: 'system', content: [{ type: 'text', text }] })
+      }
+    } catch {
+      // fall through to the char-ratio estimate
+    }
+    return estimateTokens(text, 'prose')
+  }
+
+  /** Injection accounting is best-effort and must never break a tool call. */
+  const recordInjection = async (brain: WolfBrain, sessionId: string, source: string, text: string): Promise<void> => {
+    try {
+      await brain.recordInjection(sessionId, source, estimateInjectedTokens(text))
+    } catch {
+      // ignore accounting failures
+    }
+  }
+
+  // ── duplicate-read denial before the read runs (deny mode) ────────────
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (!config.interceptReads || config.duplicateReadMode !== 'deny' || exec.name !== 'read' || exec.agent === undefined) {
+      return next()
+    }
+    try {
+      const root = resolveWorkspace(exec)
+      const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
+      const filePath = args.file_path
+      if (typeof filePath !== 'string' || filePath === '' || isRangedRead(args)) return next()
+      const path = await trackablePath(root, filePath)
+      if (path === null || isSensitiveFile(path)) return next()
+      if (path.startsWith(`${config.brainDir}/`)) return next()
+      const brain = await brainOf(root)
+      if (brain === null) return next()
+      const sessionId = agentSessionId(exec.agent)
+      const prev = (await brain.readSession(sessionId)).files_read[path]
+      if (!hadFullRead(prev)) return next()
+      const mtimeMs = await readMtimeMs(root, path)
+      const unchanged = prev?.mtimeMs === undefined || (mtimeMs !== undefined && Math.abs(mtimeMs - prev.mtimeMs) < 1)
+      if (!unchanged) return next()
+      await brain.updateSession(sessionId, (state) => { state.repeated_reads_blocked += 1 })
+      return {
+        kind: 'deny' as const,
+        reason: `⚡ ${path} was already read in full this session and is unchanged (~${Math.max(1, prev?.tokens ?? 0)} tokens). Use the content you already have, or read a specific line range with offset/limit.`,
+      }
+    } catch {
+      return next()
+    }
+  })
+
   // ── read / write interception (tools/post-execute) ────────────────────
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = (await next()) as PostToolDecision
     try {
       if (exec.agent === undefined) return decision
       const root = resolveWorkspace(exec)
-      const args = (exec.arguments ?? {}) as { file_path?: string }
-      const relPath = args.file_path
-      if (typeof relPath !== 'string' || relPath === '' || isSensitiveFile(relPath)) return decision
-      if (relPath.startsWith(`${config.brainDir}/`) || relPath.startsWith(`${config.brainDir}\\`)) return decision
+      const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
+      const filePath = args.file_path
+      if (typeof filePath !== 'string' || filePath === '') return decision
+      const path = await trackablePath(root, filePath)
+      if (path === null || isSensitiveFile(path)) return decision
+      if (path.startsWith(`${config.brainDir}/`)) {
+        // Self-read governance: reading the brain's own state in full is
+        // expensive; nudge once per session toward the cheap tools.
+        if (config.interceptReads && exec.name === 'read' && result.isError !== true && !isRangedRead(args)) {
+          const target = path.slice(config.brainDir.length + 1)
+          if (target === 'anatomy.md' || target === 'cerebrum.md') {
+            const sessionId = agentSessionId(exec.agent)
+            let warned = selfReadWarned.get(sessionId)
+            if (warned === undefined) {
+              warned = new Set()
+              selfReadWarned.set(sessionId, warned)
+            }
+            if (!warned.has(target)) {
+              warned.add(target)
+              try {
+                const st = await stat(resolve(root, path))
+                const tokens = Math.max(1, Math.ceil(st.size / 4))
+                const hint = `📋 .dshwolf/${target} is the brain's state file (~${tokens} tok). Prefer wolf_map, wolf_file, or a targeted section read instead of reading it whole.`
+                if (decision.kind === 'accept') {
+                  const brainForSelf = await brainOf(root)
+                  if (brainForSelf !== null) await recordInjection(brainForSelf, sessionId, 'self_read_governance', hint)
+                  return {
+                    ...decision,
+                    additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(hint, exec.agent.session)],
+                  }
+                }
+              } catch {
+                // best-effort governance
+              }
+            }
+          }
+        }
+        return decision
+      }
 
       if (config.interceptReads && exec.name === 'read') {
+        // A denied pre-execute arrives here as an error result (or a block);
+        // never record a read that did not deliver content.
+        if (result.isError === true) return decision
         const brain = await brainOf(root)
         if (brain === null) return decision
-        const session = await brain.readSession()
-        const path = relPath.split(/[\\/]+/).join('/')
+        const sessionId = agentSessionId(exec.agent)
+        const ranged = isRangedRead(args)
+        const mtimeMs = await readMtimeMs(root, path)
+        const entry = fileEntryOf(root, path)
+        const entryFresh = entry !== null && await fileIsFresh(root, entry)
         const hints: string[] = []
+        let hintSource = 'read_hint'
 
-        const prev = session.files_read[path]
-        if (prev !== undefined) {
-          session.repeated_reads_warned += 1
-          hints.push(`⚡ ${path} was already read this session (~${Math.max(1, prev.tokens)} tokens). Consider using your existing knowledge of this file.`)
-        } else {
-          const entry = fileEntryOf(root, path)
-          if (entry !== null) {
+        await brain.updateSession(sessionId, (session) => {
+          const prev = session.files_read[path]
+          const prevFull = hadFullRead(prev)
+          const unchanged = prev?.mtimeMs === undefined || (mtimeMs !== undefined && Math.abs(mtimeMs - prev.mtimeMs) < 1)
+          const repeated = !ranged && prevFull && unchanged
+          if (repeated) {
+            if (config.duplicateReadMode === 'warn') {
+              session.repeated_reads_warned += 1
+              hintSource = 'duplicate_read_warning'
+              hints.push(`⚡ ${path} was already read this session (~${Math.max(1, prev?.tokens ?? entry?.tokens ?? 0)} tokens). Consider using your existing knowledge of this file.`)
+            }
+          } else if (entry !== null) {
             session.anatomy_hits += 1
+            hintSource = 'anatomy_hint'
             let line = `📋 anatomy: ${entry.path} — ${entry.summary || '[no summary]'} (~${entry.tokens} tok)`
             // Symbol hint with line ranges — suppressed when the file changed
             // since indexing (a stale range must never misdirect a read).
             if (entry.tokens >= config.symbolThresholdTokens && entry.symbolLines !== undefined && entry.symbolLines.length > 0) {
-              const fresh = await fileIsFresh(root, entry)
-              if (fresh) {
+              if (entryFresh) {
                 // Biggest symbols first (OpenWolf parity: token-desc order).
                 const top = [...entry.symbolLines]
                   .sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0))
@@ -513,23 +738,26 @@ export function apply(ctx: Context, config: Config) {
               }
             }
             hints.push(line)
-          } else {
+          } else if (prev === undefined) {
             session.anatomy_misses += 1
           }
-        }
-
-        const entry = fileEntryOf(root, path)
-        session.files_read[path] = {
-          count: (prev?.count ?? 0) + 1,
-          tokens: entry?.tokens ?? prev?.tokens ?? 0,
-          first_read: prev?.first_read ?? new Date().toISOString(),
-        }
-        await brain.writeSession(session)
+          const rangedCount = (prev?.ranged ?? 0) + (ranged ? 1 : 0)
+          session.files_read[path] = {
+            count: (prev?.count ?? 0) + 1,
+            tokens: entry?.tokens ?? prev?.tokens ?? 0,
+            first_read: prev?.first_read ?? new Date().toISOString(),
+            full: ranged ? prevFull : true,
+            ...(rangedCount > 0 ? { ranged: rangedCount } : {}),
+            ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+          }
+        })
 
         if (hints.length > 0 && decision.kind === 'accept') {
+          const hintText = hints.join('\n')
+          await recordInjection(brain, sessionId, hintSource, hintText)
           return {
             ...decision,
-            additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(hints.join('\n'), exec.agent.session)],
+            additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(hintText, exec.agent.session)],
           }
         }
         return decision
@@ -538,11 +766,12 @@ export function apply(ctx: Context, config: Config) {
       if (config.interceptWrites && (exec.name === 'write' || exec.name === 'edit')) {
         const brain = await brainOf(root)
         if (brain === null) return decision
-        const session = await brain.readSession()
-        const path = relPath.split(/[\\/]+/).join('/')
-        session.files_written.push({ file: path, at: new Date().toISOString() })
-        session.edit_counts[path] = (session.edit_counts[path] ?? 0) + 1
-        await brain.writeSession(session)
+        await brain.updateSession(agentSessionId(exec.agent), (session) => {
+          session.files_written.push({ file: path, at: new Date().toISOString() })
+          session.edit_counts[path] = (session.edit_counts[path] ?? 0) + 1
+          // A write invalidates any earlier read snapshot of this file.
+          delete session.files_read[path]
+        })
         await brain.appendMemory(exec.name, [path], result.isError ? 'error' : 'ok')
         await reanalyzeFile(root, `${root.replace(/[\\/]+$/, '')}/${path}`, path)
         return decision
@@ -551,6 +780,82 @@ export function apply(ctx: Context, config: Config) {
     } catch {
       return decision
     }
+  })
+
+  // ── instruction re-injection (every N tool calls) ─────────────────────
+  ctx.on('tools/post-execute', async (exec, _result, next) => {
+    const decision = (await next()) as PostToolDecision
+    if (config.reinjectionInterval <= 0 || exec.agent === undefined) return decision
+    if (decision.kind !== 'accept') return decision
+    const sessionId = agentSessionId(exec.agent)
+    if (sessionId === '') return decision
+    const count = (toolCallCounts.get(sessionId) ?? 0) + 1
+    if (count < config.reinjectionInterval) {
+      toolCallCounts.set(sessionId, count)
+      return decision
+    }
+    toolCallCounts.set(sessionId, 0)
+    try {
+      const root = resolveWorkspace(exec)
+      const brain = await brainOf(root)
+      if (brain === null) return decision
+      const rules = extractTopRules(await brain.readCerebrum(), 3)
+      if (rules.length === 0) return decision
+      const text = `## Do-Not-Repeat (reinforced after ${config.reinjectionInterval} tool calls)\n${rules.join('\n')}`
+      await recordInjection(brain, sessionId, 'instruction_reinjection', text)
+      return {
+        ...decision,
+        additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(text, exec.agent.session)],
+      }
+    } catch {
+      return decision
+    }
+  })
+
+  // ── Bash / winbash output governance ──────────────────────────────────
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = (await next()) as PostToolDecision
+    if (decision.kind !== 'accept') return decision
+    if (exec.name !== 'bash' && exec.name !== 'winbash') return decision
+    if (result.isError === true || config.bashOutputMode === 'off') return decision
+    const args = (exec.arguments ?? {}) as { command?: unknown }
+    if (typeof args.command !== 'string' || args.command.trim() === '') return decision
+    const content = decision.content ?? result.content
+    const textBlocks = content.filter((block) => block.type === 'text')
+    if (textBlocks.length !== 1) return decision
+    const original = textBlocks[0]!.text
+    // winbash mixes stderr and failure markers into the same text block; do
+    // not condense those results (stderr is never modified).
+    if (exec.name === 'winbash' && (original.includes('[stderr]\n') || /\[(?:exit code: [1-9]\d*|timed out|killed by signal)/.test(original))) {
+      return decision
+    }
+    const root = resolveWorkspace(exec)
+    const governed = await governBashOutput(root, args.command, original, {
+      mode: config.bashOutputMode,
+      thresholdTokens: config.bashOutputThresholdTokens,
+      minSavingsRatio: config.bashOutputMinSavingsRatio,
+      families: config.bashOutputFamilies as Partial<Record<BashCommandFamily, 'off' | 'suggest' | 'on'>>,
+      brainDir: config.brainDir,
+    })
+    if (governed.changed) {
+      const replaced = content.map((block) =>
+        block.type === 'text' ? { ...block, text: governed.text } : block,
+      )
+      return {
+        kind: 'accept' as const,
+        content: replaced,
+        ...(decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {}),
+      }
+    }
+    if (governed.text !== original) {
+      const brain = await brainOf(root)
+      if (brain !== null) await recordInjection(brain, agentSessionId(exec.agent), 'bash_output_governor', governed.text)
+      return {
+        ...decision,
+        additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(governed.text, exec.agent?.session)],
+      }
+    }
+    return decision
   })
 
   // ── watcher ──────────────────────────────────────────────────────────
@@ -790,13 +1095,22 @@ export function apply(ctx: Context, config: Config) {
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
       const entry = cache.get(root)
-      if (entry === undefined) {
-        throw new Error('no index cached for this workspace — run wolf_refresh first')
+      // Read-only brain access: cold-start verification must not create or
+      // rewrite brain files just to check the durable index.
+      const brain = new WolfBrain(root, config.brainDir)
+      let files: FileEntry[]
+      if (entry !== undefined) {
+        files = entry.map.files
+      } else {
+        const index = await brain.readAnatomyIndex()
+        if (index === null || index.files.length === 0) {
+          throw new Error('no index found for this workspace — run wolf_refresh first')
+        }
+        files = index.files
       }
-      const brain = await brainOf(root)
-      const scanState = brain !== null ? await brain.readScanState() : {}
+      const scanState = await brain.readScanState()
       const drifted: Array<{ path: string; sizeChanged: boolean; mtimeChanged: boolean }> = []
-      for (const f of entry.map.files) {
+      for (const f of files) {
         try {
           const { stat } = await import('node:fs/promises')
           const st = await stat(`${root.replace(/[\\/]+$/, '')}/${f.path}`)
@@ -809,18 +1123,20 @@ export function apply(ctx: Context, config: Config) {
       }
       const head = await currentGitHead(root)
       const gitHeadMoved = scanState.git_head !== undefined && head !== null && scanState.git_head !== head
-      const fresh = drifted.length === 0 && !gitHeadMoved
+      const partial = scanState.partial === true
+      const fresh = drifted.length === 0 && !gitHeadMoved && !partial
       const lines = [
-        `checked ${entry.map.totalFiles} indexed files against ${root}`,
+        `checked ${files.length} indexed files against ${root}`,
         drifted.length > 0
           ? `drifted: ${drifted.length} file(s) changed since indexing${drifted.slice(0, 8).map((d) => `\n  - ${d.path}${d.sizeChanged ? ' (size)' : ''}${d.mtimeChanged ? ' (mtime)' : ''}`).join('')}${drifted.length > 8 ? `\n  … ${drifted.length - 8} more` : ''}`
           : 'no files changed since indexing',
         gitHeadMoved ? '⚠ git HEAD moved since the last scan' : 'git HEAD matches the scan pin',
+        ...(partial ? ['⚠ the last scan was partial — run wolf_refresh for a complete map'] : []),
         fresh ? 'INDEX FRESH' : 'run wolf_refresh to rebuild',
       ]
       return {
         root,
-        checked: entry.map.totalFiles,
+        checked: files.length,
         fresh,
         drifted,
         gitHeadMoved,
@@ -879,9 +1195,13 @@ export function apply(ctx: Context, config: Config) {
           path: { type: 'string', required: true },
           body: { type: 'string', required: true },
           changed: { type: 'boolean', required: true },
+          warning: { type: 'string' },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `# STATUS (${value.path})\n${value.body}` }],
+      render: (_args, value) => [{
+        type: 'text',
+        text: `# STATUS (${value.path})\n${value.body}${value.warning !== undefined ? `\n\n${value.warning}` : ''}`,
+      }],
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
@@ -889,7 +1209,11 @@ export function apply(ctx: Context, config: Config) {
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       if (typeof args.body === 'string') {
         await brain.writeStatus(args.body)
-        return { path: `${root}/${config.brainDir}/STATUS.md`, body: args.body, changed: true }
+        const warning = await stateBudgetWarning(brain, exec.agent, 'STATUS.md', args.body)
+        return {
+          path: `${root}/${config.brainDir}/STATUS.md`, body: args.body, changed: true,
+          ...(warning !== undefined ? { warning } : {}),
+        }
       }
       return { path: `${root}/${config.brainDir}/STATUS.md`, body: await brain.readStatus(), changed: false }
     },
@@ -917,16 +1241,24 @@ export function apply(ctx: Context, config: Config) {
         properties: {
           section: { type: 'string', required: true },
           entry: { type: 'string', required: true },
+          warning: { type: 'string' },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `learned → ${value.section}: ${value.entry}` }],
+      render: (_args, value) => [{
+        type: 'text',
+        text: `learned → ${value.section}: ${value.entry}${value.warning !== undefined ? `\n${value.warning}` : ''}`,
+      }],
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       await brain.appendCerebrum(args.section ?? 'Preferences', args.entry)
-      return { section: args.section ?? 'Preferences', entry: args.entry }
+      const warning = await stateBudgetWarning(brain, exec.agent, 'cerebrum.md', await brain.readCerebrum())
+      return {
+        section: args.section ?? 'Preferences', entry: args.entry,
+        ...(warning !== undefined ? { warning } : {}),
+      }
     },
   }))
 
@@ -1019,6 +1351,7 @@ export function apply(ctx: Context, config: Config) {
           totalEstimatedTokens: { type: 'number', required: true },
           totalMeasuredTokens: { type: 'number' },
           currentSessionTokens: { type: 'number' },
+          totalInjectedTokens: { type: 'number' },
           report: { type: 'string', required: true },
         },
       },
@@ -1029,9 +1362,15 @@ export function apply(ctx: Context, config: Config) {
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       const ledger = await brain.readLedger()
-      const sessions = ledger.sessions as Array<{ measured_tokens?: number; estimated_tokens?: number }>
+      const sessions = ledger.sessions as Array<{ measured_tokens?: number; estimated_tokens?: number; injected_tokens?: number }>
       const totalMeasured = sessions.reduce((sum, s) => sum + (s.measured_tokens ?? 0), 0)
       const totalEstimated = sessions.reduce((sum, s) => sum + (s.estimated_tokens ?? 0), 0)
+      const totalInjected = sessions.reduce((sum, s) => sum + (s.injected_tokens ?? 0), 0)
+      const injectedBySource = ledger.lifetime.injected_by_source ?? {}
+      const injectedSources = Object.entries(injectedBySource)
+        .sort((a, b) => b[1] - a[1])
+        .map(([source, tokens]) => `${source} ~${tokens.toLocaleString()}`)
+        .join(', ')
       let currentTokens: number | undefined
       const meter = ctx.get('tokenMeter')
       const agent = exec.agent as { session?: unknown } | undefined
@@ -1046,6 +1385,7 @@ export function apply(ctx: Context, config: Config) {
         `token ledger: ${ledger.lifetime.total_sessions} sessions`,
         totalMeasured > 0 ? `measured (harness token meter): ~${totalMeasured.toLocaleString()} tokens` : `measured: none recorded yet`,
         totalEstimated > 0 ? `estimated (heuristic): ~${totalEstimated.toLocaleString()} tokens` : '',
+        totalInjected > 0 ? `injected by openwolf: ~${totalInjected.toLocaleString()} tokens${injectedSources !== '' ? ` (${injectedSources})` : ''}` : '',
         ...(currentTokens !== undefined ? [`current session: ~${currentTokens.toLocaleString()} tokens`] : []),
       ].filter((l) => l !== '')
       return {
@@ -1053,6 +1393,7 @@ export function apply(ctx: Context, config: Config) {
         totalEstimatedTokens: totalEstimated,
         ...(totalMeasured > 0 ? { totalMeasuredTokens: totalMeasured } : {}),
         ...(currentTokens !== undefined ? { currentSessionTokens: currentTokens } : {}),
+        ...(totalInjected > 0 ? { totalInjectedTokens: totalInjected } : {}),
         report: lines.join('\n'),
       }
     },

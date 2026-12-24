@@ -1,0 +1,178 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Context } from '@deepseek-ai/cordis'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { ToolRuntime, defineTool } from '@deepseek-ai/dsh-tools'
+import { CallId } from '@deepseek-ai/dsh-llm'
+import * as openwolf from '../src/index.ts'
+import { WolfBrain } from '../src/brain.ts'
+
+async function mount(root: string, config: Record<string, unknown>) {
+  const app = new Context()
+  app.plugin(SystemPrompt)
+  app.plugin(ToolRuntime)
+  app.plugin(openwolf, {
+    watch: false,
+    injectAgentsMd: false,
+    skillsEnabled: false,
+    ...config,
+  })
+  let tools: any
+  for (let i = 0; i < 200; i++) {
+    tools = app.get('tools')
+    if (tools !== undefined) break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(tools, 'tools service mounted')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  return { app, tools }
+}
+
+function agentOf(id: string, root: string) {
+  return { id, session: { id, header: { cwd: root } } }
+}
+
+function call(tools: any, name: string, args: Record<string, unknown>, agent: unknown) {
+  return tools.execute({
+    callId: CallId(`context-quality-${name}-${Math.random().toString(36).slice(2)}`),
+    name,
+    arguments: args,
+    signal: new AbortController().signal,
+    agent,
+  })
+}
+
+function contextText(result: any): string {
+  return (result.additionalContexts ?? [])
+    .map((m: any) => (m.content ?? []).map((b: any) => (b.type === 'text' ? b.text : '')).join(''))
+    .join('\n')
+}
+
+test('top rules are re-injected after the configured number of tool calls', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-reinject-'))
+  try {
+    await writeFile(join(root, 'note.txt'), 'hello\n')
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    await brain.appendCerebrum('Do-Not-Repeat', 'rule alpha')
+    await brain.appendCerebrum('Do-Not-Repeat', 'rule beta')
+    const { tools } = await mount(root, { digestEnabled: false, reinjectionInterval: 2 })
+    tools.register(defineTool({
+      name: 'dummy-read',
+      description: 'dummy',
+      parameters: { file_path: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_a: unknown, v: unknown) => [{ type: 'text', text: String(v) }] },
+      async execute() { return 'ok' },
+    }))
+    const agent = agentOf('reinject-agent', root)
+    await call(tools, 'dummy-read', { file_path: 'note.txt' }, agent)
+    const second = await call(tools, 'dummy-read', { file_path: 'note.txt' }, agent)
+    assert.match(contextText(second), /reinforced after 2 tool calls/)
+    assert.match(contextText(second), /rule alpha/)
+    assert.match(contextText(second), /rule beta/)
+    const ledger = await brain.readLedger()
+    assert.ok((ledger.lifetime.injected_by_source?.instruction_reinjection ?? 0) > 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('state file budget warning fires once per session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-budget-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    const cfg = await brain.readConfig()
+    cfg.openwolf.context.state_budgets = { 'STATUS.md': 5, 'cerebrum.md': 5 }
+    await brain.writeConfig(cfg)
+    const { tools } = await mount(root, { digestEnabled: false })
+    const agent = agentOf('budget-agent', root)
+    const first = await call(tools, 'wolf_status', { body: 'x'.repeat(200) }, agent)
+    assert.match(String(first.value?.warning ?? ''), /budget 5/)
+    const second = await call(tools, 'wolf_status', { body: 'x'.repeat(200) }, agent)
+    assert.equal(second.value?.warning, undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('whole-file reads of brain state are redirected once per session', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-selfread-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    const { tools } = await mount(root, { digestEnabled: false })
+    tools.register(defineTool({
+      name: 'read',
+      description: 'dummy read',
+      parameters: { file_path: { type: 'string', required: true }, offset: { type: 'number' }, limit: { type: 'number' } },
+      output: { schema: { type: 'string' }, render: (_a: unknown, v: unknown) => [{ type: 'text', text: String(v) }] },
+      async execute() { return 'brain file' },
+    }))
+    const agent = agentOf('selfread-agent', root)
+    const first = await call(tools, 'read', { file_path: '.dshwolf/cerebrum.md' }, agent)
+    assert.match(contextText(first), /brain's state file/)
+    const second = await call(tools, 'read', { file_path: '.dshwolf/cerebrum.md' }, agent)
+    assert.doesNotMatch(contextText(second), /brain's state file/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('session digest injection is recorded in the token ledger', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-accounting-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    await brain.writeStatus('# STATUS\n\n## 🚀 Next phase\n\naccounted work\n')
+    await brain.appendCerebrum('Do-Not-Repeat', 'accounted rule')
+    const { app } = await mount(root, { digestEnabled: true })
+    const injected: unknown[] = []
+    const agent = {
+      id: 'accounted-agent',
+      session: { id: 'accounted-agent', header: { cwd: root, version: 4 } },
+      options: { model: 'deepseek-flash' },
+      inject(message: unknown) { injected.push(message) },
+    }
+    await app.serial('agent/created', { agent, source: 'startup' })
+    assert.ok(injected.length > 0)
+    const ledger = await brain.readLedger()
+    assert.ok((ledger.lifetime.injected_by_source?.session_digest ?? 0) > 0)
+    assert.ok((ledger.sessions.find((s) => s.session_id === 'accounted-agent')?.injected_tokens ?? 0) > 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('bash output governor rewrites a large bash result and preserves the original cache', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-bash-integration-'))
+  try {
+    const { tools } = await mount(root, {
+      digestEnabled: false,
+      reinjectionInterval: 0,
+      bashOutputMode: 'on',
+      bashOutputThresholdTokens: 100,
+      bashOutputMinSavingsRatio: 0.1,
+    })
+    const big = Array.from({ length: 500 }, (_, i) => `line ${i} ${'x'.repeat(80)}`).join('\n')
+    tools.register(defineTool({
+      name: 'bash',
+      description: 'dummy bash',
+      parameters: { command: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_a: unknown, v: unknown) => [{ type: 'text', text: String(v) }] },
+      async execute() { return big },
+    }))
+    const result = await call(tools, 'bash', { command: 'cat big.txt' }, agentOf('bash-agent', root))
+    const text = (result.content ?? []).map((b: any) => (b.type === 'text' ? b.text : '')).join('')
+    assert.ok(text.length < big.length, 'large output was condensed')
+    assert.match(text, /\.dshwolf\/cache\/bash\//)
+    const { readdir } = await import('node:fs/promises')
+    const cacheFiles = await readdir(join(root, '.dshwolf/cache/bash'))
+    assert.equal(cacheFiles.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

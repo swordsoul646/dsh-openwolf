@@ -20,6 +20,7 @@
  * ├── cerebrum.md          # learned preferences + Do-Not-Repeat list
  * ├── memory.md            # chronological action log (append-only)
  * ├── buglog.json          # searchable bug-fix memory
+ * ├── cache/buglog-fts.db  # derived full-text index (optional, disposable)
  * ├── token-ledger.json    # per-session/per-agent estimated usage
  * ├── hooks/_session.json  # in-flight session state (read/write tracking)
  * ├── hooks/_scan-state.json   # anatomy scan freshness (git HEAD pin)
@@ -37,6 +38,8 @@ import { join, dirname, basename } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CodeMap } from './types.ts'
 import type { CronTask } from './cron.ts'
+import { invalidateBuglogFts, searchBuglogFts } from './buglog-fts.ts'
+import { contentRootHash } from './query.ts'
 
 /** Default brain configuration (independent default values). */
 export interface BrainConfig {
@@ -46,6 +49,8 @@ export interface BrainConfig {
       sessionDigestBudgetTokens: number
       /** Per-agent budgets, keyed by agent name; falls back to the default. */
       budgets?: Record<string, number>
+      /** Per-state-file token budgets (file name → tokens). */
+      state_budgets?: Record<string, number>
     }
     anatomy: {
       /** Scan freshness window before a staleness warning. */
@@ -65,6 +70,7 @@ export const DEFAULT_CONFIG: BrainConfig = {
   openwolf: {
     context: {
       sessionDigestBudgetTokens: 1500,
+      state_budgets: { 'STATUS.md': 1000, 'cerebrum.md': 2000 },
     },
     anatomy: {
       rescanIntervalHours: 6,
@@ -73,17 +79,59 @@ export const DEFAULT_CONFIG: BrainConfig = {
   },
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Deep-merge a persisted config over {@link DEFAULT_CONFIG}. Missing keys get
+ * their defaults, user values win, arrays are replaced as a whole, and values
+ * of the wrong type fall back to the default instead of breaking readers.
+ */
+export function mergeConfigDefaults(raw: unknown): BrainConfig {
+  const merge = (defaults: unknown, incoming: unknown): unknown => {
+    if (isRecord(defaults)) {
+      const source = isRecord(incoming) ? incoming : undefined
+      const out: Record<string, unknown> = {}
+      for (const [key, value] of Object.entries(defaults)) out[key] = merge(value, source?.[key])
+      if (source !== undefined) {
+        for (const [key, value] of Object.entries(source)) {
+          if (!(key in out)) out[key] = value
+        }
+      }
+      return out
+    }
+    if (Array.isArray(defaults)) return Array.isArray(incoming) ? incoming : defaults
+    if (incoming === undefined || incoming === null) return defaults
+    return typeof incoming === typeof defaults ? incoming : defaults
+  }
+  return merge(DEFAULT_CONFIG, raw) as BrainConfig
+}
+
 /** In-flight session state tracked by the read/write interception. */
 export interface SessionState {
   session_id: string
   started: string
-  files_read: Record<string, { count: number; tokens: number; first_read: string }>
+  files_read: Record<string, {
+    count: number
+    tokens: number
+    first_read: string
+    /** True once the file has been read in full, not only through a line range. */
+    full?: boolean
+    /** Number of ranged (offset/limit) reads recorded for this file. */
+    ranged?: number
+    /** File mtime at the last recorded read, used to detect external changes. */
+    mtimeMs?: number
+  }>
   files_written: Array<{ file: string; at: string }>
   edit_counts: Record<string, number>
   anatomy_hits: number
   anatomy_misses: number
   repeated_reads_warned: number
+  repeated_reads_blocked: number
   cerebrum_warnings: number
+  /** State-file budget warnings already emitted in this session. */
+  state_budget_warned?: Record<string, boolean>
 }
 
 /** Scan freshness state (git HEAD pin + last summary). */
@@ -92,13 +140,27 @@ export interface ScanState {
   git_head?: string
   total_files?: number
   total_lines?: number
+  /** True when the last scan hit a file cap or skipped files, so the map is incomplete. */
+  partial?: boolean
 }
 
 /** Ledger shape (estimated fields kept for backward compat). */
 export interface Ledger {
   version: number
-  lifetime: { total_sessions: number }
-  sessions: Array<{ session_id: string; agent?: string; measured_tokens?: number; estimated_tokens?: number; at: string }>
+  lifetime: {
+    total_sessions: number
+    injected_tokens?: number
+    injected_by_source?: Record<string, number>
+  }
+  sessions: Array<{
+    session_id: string
+    agent?: string
+    measured_tokens?: number
+    estimated_tokens?: number
+    injected_tokens?: number
+    injected_by_source?: Record<string, number>
+    at: string
+  }>
 }
 
 const DEFAULT_LEDGER: Ledger = { version: 1, lifetime: { total_sessions: 0 }, sessions: [] }
@@ -116,6 +178,29 @@ export interface BugRecord {
 export interface Buglog {
   version: number
   bugs: BugRecord[]
+}
+
+/** Normalize a persisted buglog (object or bare array) into the canonical shape. */
+export function normalizeBuglog(raw: unknown): Buglog {
+  const source = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.bugs) ? raw.bugs : []
+  const version = isRecord(raw) && typeof raw.version === 'number' ? raw.version : 1
+  const bugs: BugRecord[] = []
+  for (const item of source) {
+    if (!isRecord(item)) continue
+    const error = typeof item.error_message === 'string' ? item.error_message : ''
+    const fix = typeof item.fix === 'string' ? item.fix : ''
+    if (error === '' && fix === '') continue
+    bugs.push({
+      id: typeof item.id === 'string' && item.id !== ''
+        ? item.id
+        : `bug-${bugs.length + 1}-${Date.now().toString(36)}`,
+      error_message: error,
+      fix,
+      ...(typeof item.file === 'string' && item.file !== '' ? { file: item.file } : {}),
+      at: typeof item.at === 'string' && item.at !== '' ? item.at : new Date(0).toISOString(),
+    })
+  }
+  return { version, bugs }
 }
 
 /** Sensitive file names/extensions that must never enter the index or logs. */
@@ -227,7 +312,7 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
   // ── config ────────────────────────────────────────────────────────────
 
   async readConfig(): Promise<BrainConfig> {
-    return this.readJSON<BrainConfig>(join(this.dir, 'config.json'), DEFAULT_CONFIG)
+    return mergeConfigDefaults(await this.readJSON<unknown>(join(this.dir, 'config.json'), undefined))
   }
 
   async writeConfig(config: BrainConfig): Promise<void> {
@@ -240,6 +325,14 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
     const ctx = cfg.openwolf.context
     const budget = agent !== undefined ? ctx.budgets?.[agent] : undefined
     return budget ?? ctx.sessionDigestBudgetTokens ?? DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens
+  }
+
+  /** Token budget for a state file (STATUS.md / cerebrum.md). */
+  async stateBudgetTokens(file: string): Promise<number> {
+    const cfg = await this.readConfig()
+    const configured = cfg.openwolf.context.state_budgets?.[file]
+    if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) return configured
+    return DEFAULT_CONFIG.openwolf.context.state_budgets?.[file] ?? 2000
   }
 
   // ── STATUS / cerebrum / memory ────────────────────────────────────────
@@ -332,7 +425,7 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
   // ── buglog ────────────────────────────────────────────────────────────
 
   async readBuglog(): Promise<Buglog> {
-    return this.readJSON<Buglog>(join(this.dir, 'buglog.json'), { version: 1, bugs: [] })
+    return normalizeBuglog(await this.readJSON<unknown>(join(this.dir, 'buglog.json'), null))
   }
 
   async logBug(errorMessage: string, fix: string, file?: string): Promise<BugRecord> {
@@ -347,20 +440,39 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
       }
       log.bugs.push(record)
       await this.writeJSON(join(this.dir, 'buglog.json'), log)
+      // The FTS index is derived state; drop it best-effort after the source
+      // of truth changes. If removal fails (another reader holds it, or the
+      // cache is unwritable), the revision check rebuilds it on the next search.
+      await invalidateBuglogFts(join(this.dir, 'cache'))
       return record
     })
   }
 
   async searchBugs(term: string, limit = 10): Promise<BugRecord[]> {
     const log = await this.readBuglog()
-    const t = term.toLowerCase()
-    const hits = log.bugs.filter(
-      (b) =>
-        b.error_message.toLowerCase().includes(t) ||
-        b.fix.toLowerCase().includes(t) ||
-        (b.file ?? '').toLowerCase().includes(t),
-    )
-    return hits.slice(-limit).reverse()
+    const substringSearch = (): BugRecord[] => {
+      const t = term.toLowerCase()
+      const hits = log.bugs.filter(
+        (b) =>
+          b.error_message.toLowerCase().includes(t) ||
+          b.fix.toLowerCase().includes(t) ||
+          (b.file ?? '').toLowerCase().includes(t),
+      )
+      return hits.slice(-limit).reverse()
+    }
+    // Empty queries and non-positive limits keep the historical behavior
+    // (newest matching records). The FTS index uses relevance ranking.
+    if (term === '' || limit <= 0) return substringSearch()
+    try {
+      const ranked = await searchBuglogFts(join(this.dir, 'cache'), log.bugs, term, limit)
+      // No hits means the tokenized FTS query may have missed a substring the
+      // legacy matcher still finds (short tokens, CJK, punctuation), so fall
+      // back instead of returning an empty result.
+      if (ranked !== null && ranked.length > 0) return ranked
+    } catch {
+      // FTS is an optional accelerator; never let it break search.
+    }
+    return substringSearch()
   }
 
   // ── token ledger ──────────────────────────────────────────────────────
@@ -390,6 +502,34 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
       // Cap the retained rows so a long-lived profile can't grow the ledger
       // forever. The lifetime counter keeps the true unique-session total; a
       // session_id dropped here and seen again later recounts as new (rare).
+      if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
+        ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
+      }
+      await this.writeJSON(join(this.dir, 'token-ledger.json'), ledger)
+    })
+  }
+
+  /** Record one injected context block by source (digest, hint, warning…). */
+  async recordInjection(sessionId: string, source: string, tokens: number): Promise<void> {
+    if (!Number.isFinite(tokens) || tokens <= 0) return
+    const amount = Math.round(tokens)
+    await this.withLock(async () => {
+      const ledger = await this.readJSON<Ledger>(join(this.dir, 'token-ledger.json'), DEFAULT_LEDGER)
+      if (!Array.isArray(ledger.sessions)) ledger.sessions = []
+      if (ledger.lifetime === undefined) ledger.lifetime = { total_sessions: 0 }
+      const id = sessionId === '' ? 'unknown' : sessionId
+      let session = ledger.sessions.find((s) => s.session_id === id)
+      if (session === undefined) {
+        session = { session_id: id, at: new Date().toISOString() }
+        ledger.sessions.push(session)
+      }
+      session.injected_tokens = (session.injected_tokens ?? 0) + amount
+      session.injected_by_source = { ...(session.injected_by_source ?? {}) }
+      session.injected_by_source[source] = (session.injected_by_source[source] ?? 0) + amount
+      session.at = new Date().toISOString()
+      ledger.lifetime.injected_tokens = (ledger.lifetime.injected_tokens ?? 0) + amount
+      ledger.lifetime.injected_by_source = { ...(ledger.lifetime.injected_by_source ?? {}) }
+      ledger.lifetime.injected_by_source[source] = (ledger.lifetime.injected_by_source[source] ?? 0) + amount
       if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
         ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
       }
@@ -503,26 +643,31 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
    */
   async writeAnatomyIndex(map: CodeMap): Promise<void> {
     await this.withLock(async () => {
+      const files = map.files.map((f) => ({
+        path: f.path, size: f.size, lines: f.lines, lang: f.lang, tokens: f.tokens,
+        mtimeMs: f.mtimeMs ?? 0, skipped: f.skipped, summary: f.summary,
+        symbols: f.symbols,
+        ...(f.symbolLines !== undefined ? { symbolLines: f.symbolLines } : {}),
+        ...(f.hash !== undefined ? { hash: f.hash } : {}),
+        ...(f.imports !== undefined ? { imports: f.imports } : {}),
+        ...(f.importSpecifiers !== undefined ? { importSpecifiers: f.importSpecifiers } : {}),
+      }))
       await this.writeJSON(join(this.dir, 'anatomy-index.json'), {
         version: 1,
         scannedAt: map.scannedAt,
         totalFiles: map.totalFiles,
         totalLines: map.totalLines,
         dirs: map.dirs,
-        files: map.files.map((f) => ({
-          path: f.path, size: f.size, lines: f.lines, lang: f.lang, tokens: f.tokens,
-          mtimeMs: f.mtimeMs ?? 0, skipped: f.skipped, summary: f.summary,
-          symbols: f.symbols,
-          ...(f.symbolLines !== undefined ? { symbolLines: f.symbolLines } : {}),
-        })),
+        files,
+        rootHash: contentRootHash(files),
       })
     })
   }
 
-  async readAnatomyIndex(): Promise<{ scannedAt: number; totalFiles: number; totalLines: number; dirs: CodeMap['dirs']; files: CodeMap['files'] } | null> {
+  async readAnatomyIndex(): Promise<{ scannedAt: number; totalFiles: number; totalLines: number; dirs: CodeMap['dirs']; files: CodeMap['files']; rootHash?: string } | null> {
     const doc = await this.readJSON<{
       version: number; scannedAt: number; totalFiles: number; totalLines: number;
-      dirs: CodeMap['dirs']; files: CodeMap['files']
+      dirs: CodeMap['dirs']; files: CodeMap['files']; rootHash?: string
     }>(join(this.dir, 'anatomy-index.json'), {
       version: 0, scannedAt: 0, totalFiles: 0, totalLines: 0, dirs: [], files: [],
     })
@@ -531,14 +676,91 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
 
   // ── session + scan state ──────────────────────────────────────────────
 
-  async readSession(): Promise<SessionState> {
-    return this.readJSON<SessionState>(join(this.dir, 'hooks/_session.json'), {
-      session_id: '', started: '', files_read: {}, files_written: [], edit_counts: {},
-      anatomy_hits: 0, anatomy_misses: 0, repeated_reads_warned: 0, cerebrum_warnings: 0,
-    })
+  private sessionFilePath(sessionId: string): string {
+    if (sessionId === '') return join(this.dir, 'hooks/_session.json')
+    const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'session'
+    const hash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
+    return join(this.dir, 'hooks/sessions', `${safe}-${hash}.json`)
   }
 
-  async writeSession(state: SessionState): Promise<void> {
+  private emptySession(sessionId: string): SessionState {
+    return {
+      session_id: sessionId, started: '', files_read: {}, files_written: [], edit_counts: {},
+      anatomy_hits: 0, anatomy_misses: 0, repeated_reads_warned: 0, repeated_reads_blocked: 0,
+      cerebrum_warnings: 0, state_budget_warned: {},
+    }
+  }
+
+  private normalizeSession(raw: unknown, sessionId: string): SessionState {
+    const base = this.emptySession(sessionId)
+    if (!isRecord(raw)) return base
+    const files_read: SessionState['files_read'] = {}
+    if (isRecord(raw.files_read)) {
+      for (const [path, rec] of Object.entries(raw.files_read)) {
+        if (!isRecord(rec)) continue
+        const item: SessionState['files_read'][string] = {
+          count: typeof rec.count === 'number' ? rec.count : 1,
+          tokens: typeof rec.tokens === 'number' ? rec.tokens : 0,
+          first_read: typeof rec.first_read === 'string' ? rec.first_read : '',
+        }
+        if (typeof rec.full === 'boolean') item.full = rec.full
+        if (typeof rec.ranged === 'number') item.ranged = rec.ranged
+        if (typeof rec.mtimeMs === 'number') item.mtimeMs = rec.mtimeMs
+        files_read[path] = item
+      }
+    }
+    const files_written: SessionState['files_written'] = []
+    if (Array.isArray(raw.files_written)) {
+      for (const item of raw.files_written) {
+        if (!isRecord(item) || typeof item.file !== 'string') continue
+        files_written.push({ file: item.file, at: typeof item.at === 'string' ? item.at : '' })
+      }
+    }
+    const edit_counts: SessionState['edit_counts'] = {}
+    if (isRecord(raw.edit_counts)) {
+      for (const [file, count] of Object.entries(raw.edit_counts)) {
+        if (typeof count === 'number') edit_counts[file] = count
+      }
+    }
+    const state_budget_warned: Record<string, boolean> = {}
+    if (isRecord(raw.state_budget_warned)) {
+      for (const [file, warned] of Object.entries(raw.state_budget_warned)) {
+        if (warned === true) state_budget_warned[file] = true
+      }
+    }
+    const num = (value: unknown, fallback: number): number =>
+      typeof value === 'number' && Number.isFinite(value) ? value : fallback
+    return {
+      session_id: typeof raw.session_id === 'string' && raw.session_id !== '' ? raw.session_id : base.session_id,
+      started: typeof raw.started === 'string' ? raw.started : base.started,
+      files_read,
+      files_written,
+      edit_counts,
+      anatomy_hits: num(raw.anatomy_hits, 0),
+      anatomy_misses: num(raw.anatomy_misses, 0),
+      repeated_reads_warned: num(raw.repeated_reads_warned, 0),
+      repeated_reads_blocked: num(raw.repeated_reads_blocked, 0),
+      cerebrum_warnings: num(raw.cerebrum_warnings, 0),
+      state_budget_warned,
+    }
+  }
+
+  async readSession(sessionId = ''): Promise<SessionState> {
+    const raw = await this.readJSON<unknown>(this.sessionFilePath(sessionId), null)
+    const state = this.normalizeSession(raw, sessionId)
+    if (sessionId !== '' && raw === null) {
+      // Compatibility: the legacy shared file may already belong to this exact
+      // session. Never adopt a legacy file that names a different session.
+      const legacy = this.normalizeSession(
+        await this.readJSON<unknown>(join(this.dir, 'hooks/_session.json'), null),
+        '',
+      )
+      if (legacy.session_id === sessionId) return legacy
+    }
+    return state
+  }
+
+  private async writeSessionFile(state: SessionState): Promise<void> {
     // Session-state pruning: a long-lived session must not grow the file
     // forever. Drop read-tracking entries whose first read is older than 24h
     // (repeated-read warnings only care about the recent window anyway) and
@@ -552,15 +774,34 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
     const files_written = state.files_written.slice(-500)
     const edit_counts: SessionState['edit_counts'] = {}
     for (const [file, count] of Object.entries(state.edit_counts)) {
-      if (files_read[file] !== undefined || state.files_written.some((w) => w.file === file)) {
+      if (files_read[file] !== undefined || files_written.some((w) => w.file === file)) {
         edit_counts[file] = count
       }
     }
-    await this.writeJSON(join(this.dir, 'hooks/_session.json'), {
+    await this.writeJSON(this.sessionFilePath(state.session_id), {
       ...state,
       files_read,
       files_written,
       edit_counts,
+    })
+  }
+
+  async writeSession(state: SessionState): Promise<void> {
+    await this.withLock(() => this.writeSessionFile(state))
+  }
+
+  /**
+   * Atomically read-modify-write one session's state under the cross-process
+   * brain lock, so concurrent hooks in the same or different sessions cannot
+   * lose each other's updates.
+   */
+  async updateSession<T>(sessionId: string, mutate: (state: SessionState) => T | Promise<T>): Promise<T> {
+    return this.withLock(async () => {
+      const state = await this.readSession(sessionId)
+      state.session_id = sessionId
+      const result = await mutate(state)
+      await this.writeSessionFile(state)
+      return result
     })
   }
 
@@ -605,6 +846,24 @@ This workspace runs a code-map second brain in \`.dshwolf/\`. Follow this protoc
       }
     } catch {
       // no-op
+    }
+    // Per-session state files are machine-local runtime data: garbage-collect
+    // ones that have not been touched for a week.
+    try {
+      const sessionsDir = join(this.dir, 'hooks/sessions')
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+      for (const entry of await readdir(sessionsDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+        const p = join(sessionsDir, entry.name)
+        try {
+          const st = await stat(p)
+          if (st.mtimeMs < cutoff) await unlink(p).catch(() => {})
+        } catch {
+          // vanished or unreadable: leave it
+        }
+      }
+    } catch {
+      // no sessions directory yet
     }
   }
 

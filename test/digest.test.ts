@@ -1,10 +1,13 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { WolfBrain } from '../src/brain.ts'
-import { extractSection, buildSessionDigest, anatomyStaleReason, buildSessionDigestWithWarning } from '../src/digest.ts'
+import {
+  extractSection, buildSessionDigest, anatomyStaleReason, buildSessionDigestWithWarning,
+  parseFrontmatter, extractTopRules,
+} from '../src/digest.ts'
 
 let root = ''
 let brain: WolfBrain
@@ -27,18 +30,77 @@ test('extractSection grabs one ## heading block', () => {
   assert.equal(extractSection('no heading', /^## 🚀/), '')
 })
 
-test('buildSessionDigest includes STATUS, Do-Not-Repeat, bugs, anatomy pointer', async () => {
+test('buildSessionDigest is a progressive index with filled STATUS and top 3 rules', async () => {
   await brain.writeStatus('# STATUS\n\n## 🚀 Next phase\n\nship v0.2\n\n## ✅ Done\n')
   await brain.appendCerebrum('Do-Not-Repeat', 'do not rm -rf dist')
   await brain.logBug('segfault on init', 'added null check')
   await brain.writeScanState({ last_scanned: new Date().toISOString(), total_files: 7 })
   const digest = await buildSessionDigest(brain, 2000)
+  assert.match(digest, /Project memory \(read on demand\)/)
+  assert.match(digest, /\.dshwolf\/STATUS\.md/)
+  assert.match(digest, /\.dshwolf\/cerebrum\.md/)
   assert.match(digest, /🚀 Next phase/)
   assert.match(digest, /ship v0.2/)
   assert.match(digest, /Do-Not-Repeat/)
   assert.match(digest, /do not rm -rf dist/)
-  assert.match(digest, /Known bugs already fixed/)
-  assert.match(digest, /tracks 7 files/)
+  assert.doesNotMatch(digest, /Known bugs already fixed/)
+  assert.match(digest, /anatomy\.md/)
+})
+
+test('parseFrontmatter and extractTopRules handle frontmatter and recent rule ordering', () => {
+  const parsed = parseFrontmatter('---\ndescription: project status\nalways: true\nbudget: 400\n---\n# STATUS\n\n## 🚀 Next phase\n\nwork\n')
+  assert.equal(parsed.meta.description, 'project status')
+  assert.equal(parsed.meta.always, true)
+  assert.equal(parsed.meta.budget, 400)
+  assert.match(parsed.body, /^# STATUS/)
+  const md = '## Do-Not-Repeat\n\n- one\n- two\n- three\n- four\n\n## Other\n'
+  assert.deepEqual(extractTopRules(md, 3), ['- two', '- three', '- four'])
+})
+
+test('unfilled STATUS placeholders and the staleness banner are not injected', async () => {
+  const r = await mkdtemp(join(tmpdir(), 'openwolf-digest-progressive-'))
+  const b = new WolfBrain(r, '.dshwolf')
+  await b.ensure()
+  try {
+    const defaultDigest = await buildSessionDigest(b, 2000)
+    assert.doesNotMatch(defaultDigest, /Describe the next phase here/)
+    assert.doesNotMatch(defaultDigest, /^## 🚀/m)
+    await b.writeStatus('# STATUS\n\n## 🚀 Next phase\n\nreal work\n')
+    await b.writeScanState({ last_scanned: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(), git_head: 'abc' })
+    const digest = await buildSessionDigestWithWarning(b, 2000, 6)
+    assert.match(digest, /real work/)
+    assert.doesNotMatch(digest, /anatomy may be stale/)
+  } finally {
+    await rm(r, { recursive: true, force: true })
+  }
+})
+
+test('frontmatter always: true content is injected within the digest budget', async () => {
+  const r = await mkdtemp(join(tmpdir(), 'openwolf-digest-always-'))
+  const b = new WolfBrain(r, '.dshwolf')
+  await b.ensure()
+  try {
+    await b.writeStatus('---\ndescription: always-loaded status\nalways: true\n---\n# STATUS\n\nalways body text\n')
+    const digest = await buildSessionDigest(b, 2000)
+    assert.match(digest, /always-loaded status/)
+    assert.match(digest, /always body text/)
+  } finally {
+    await rm(r, { recursive: true, force: true })
+  }
+})
+
+test('OPENWOLF.md operating protocol is injected directly without a trust-store gate', async () => {
+  const r = await mkdtemp(join(tmpdir(), 'openwolf-digest-protocol-'))
+  const b = new WolfBrain(r, '.dshwolf')
+  await b.ensure()
+  try {
+    await writeFile(join(r, '.dshwolf', 'OPENWOLF.md'), '# Protocol\n\nPROTOCOL_MARKER: read the brain first.\n')
+    const digest = await buildSessionDigest(b, 2000)
+    assert.match(digest, /<openwolf-protocol>/)
+    assert.match(digest, /PROTOCOL_MARKER/)
+  } finally {
+    await rm(r, { recursive: true, force: true })
+  }
 })
 
 test('buildSessionDigest respects the budget: low budget keeps only the top section', async () => {
@@ -68,11 +130,11 @@ test('anatomyStaleReason: age-based staleness', async () => {
   assert.equal(await anatomyStaleReason(brain, 6), null)
 })
 
-test('buildSessionDigestWithWarning prepends the staleness warning', async () => {
+test('buildSessionDigestWithWarning no longer prepends a staleness warning', async () => {
   await brain.writeStatus('# STATUS\n\n## 🚀 Next phase\n\nsmall\n')
   await brain.writeScanState({ last_scanned: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(), git_head: 'abc' })
   const digest = await buildSessionDigestWithWarning(brain, 2000, 6)
-  assert.match(digest, /anatomy may be stale/)
+  assert.doesNotMatch(digest, /anatomy may be stale/)
   assert.match(digest, /Next phase/)
 })
 
@@ -81,9 +143,10 @@ test('buildSessionDigest honors a caller-supplied estimator', async () => {
   // A tiny budget by any estimate admits nothing.
   const tight = await buildSessionDigest(brain, 50, (text) => text.length)
   assert.equal(tight, '')
-  // Char-ratio (~4 chars/token) admits the 40-char section within 100 tokens…
+  // Char-ratio (~4 chars/token) admits at least one high-priority section.
   const loose = await buildSessionDigest(brain, 100)
-  assert.match(loose, /Next phase/)
+  assert.ok(loose.length > 0)
+  assert.match(await buildSessionDigest(brain, 400), /Next phase/)
   // …but a greedy estimator that prices every char as 10 tokens drops it.
   const greedy = await buildSessionDigest(brain, 100, (text) => text.length * 10)
   assert.equal(greedy, '')
@@ -95,6 +158,6 @@ test('buildSessionDigestWithWarning passes the estimator through', async () => {
   // Greedy estimator: the section does not fit the budget; only the
   // (unbudgeted) staleness warning remains.
   const digest = await buildSessionDigestWithWarning(brain, 100, 6, (text) => text.length * 10)
-  assert.match(digest, /anatomy may be stale/)
+  assert.equal(digest, '')
   assert.doesNotMatch(digest, /Next phase/)
 })
