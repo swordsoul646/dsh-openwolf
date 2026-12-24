@@ -38,7 +38,10 @@ jobs:
       - name: Integration harness tests
         run: node test/harness-integration.mjs && node test/harness-integration2.mjs
 
+      - name: Build
+        run: pnpm build
+
       - name: Package sanity (tarball contents)
         run: |
-          npm pack --dry-run --json > pack.json
+          npm pack --dry-run --json --ignore-scripts > pack.json
           node -e "const j=require('./pack.json')[0]; const f=j.files.map(x=>x.path); for (const need of ['lib/index.js','cordis.patch.yml','bin/wolf.mjs','README.md']) { if (!f.includes(need)) { console.error('missing '+need); process.exit(1) } } console.log('pack ok: '+f.length+' files')"
