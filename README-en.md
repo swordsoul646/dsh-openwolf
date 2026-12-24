@@ -195,8 +195,8 @@ its first use in a workspace and rescans automatically:
 
 - **First contact**: the first `wolf_*` tool call (or the first session with
   `injectAgentsMd`) creates `.dshwolf/` (with its `.gitignore`), scans the
-  workspace once, and writes the pointer snippet (default) or full map into
-  `AGENTS.md` according to `agentsMdBlock`. No `init` step required.
+  workspace once, and writes the upstream-style short pointer into `AGENTS.md`.
+  No `init` step required.
 - **Auto-refresh**: a debounced watcher rescans on file changes; `write`/`edit`
   results re-analyze the single changed file immediately, so the map and
   `anatomy.md` stay fresh while you work.
@@ -252,12 +252,11 @@ The plugin reads the real token usage from the harness token meter into
 the ledger
 ```
 
-The code map reaches context through two paths: by default the plugin maintains
-a **short pointer block** in `AGENTS.md` (`snippet`, pointing at
-`.dshwolf/OPENWOLF.md` / `cerebrum.md` / `anatomy.md`; your own content is never
-touched, an identical block is never rewritten), while the full map stays in
-`.dshwolf/anatomy.md` and the `wolf_map` tool. Set `agentsMdBlock: map` to write
-the full code map into the managed `AGENTS.md` block as before.
+The code map is not written into `AGENTS.md`: the plugin maintains only a
+**short pointer block** there (pointing at `.dshwolf/OPENWOLF.md` /
+`cerebrum.md` / `anatomy.md`; your own content is never touched, an identical
+block is never rewritten), matching upstream OpenWolf. The full map stays in
+`.dshwolf/anatomy.md` and the `wolf_map` tool.
 
 ## Context Management
 
@@ -338,13 +337,12 @@ What the plugin adds per session:
 | Component | Per | Size |
 | --- | --- | --- |
 | Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
-| `AGENTS.md` block (when `injectAgentsMd`) | session baseline | default `snippet` (a few dozen tokens); `map` mode ≤ `maxMapBytes` (16 KiB ≈ 4k tokens) |
+| `AGENTS.md` pointer block (when `injectAgentsMd`) | session baseline | a few dozen tokens (a pointer, not the map) |
 | 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
 | 2 skill catalog entries | session baseline | ≈ 100 tokens |
 
 For one-shot tiny tasks, consider `digestEnabled: false` /
-`injectAgentsMd: false` / a smaller `maxMapBytes`, or keep the default
-`agentsMdBlock: snippet`.
+`injectAgentsMd: false` / a smaller `maxMapBytes`.
 
 ## Security
 
@@ -485,12 +483,11 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     enabled: true             # master switch
     workspaceMode: all        # all | only (listed workspaces) | except (all but listed)
     workspaces: []            # workspace root paths; ~ and quoted pastes are accepted
-    maxMapBytes: 16384        # cap on the injected/returned map text (bytes)
+    maxMapBytes: 16384        # cap on the map text returned by wolf_map (bytes)
     maxFileBytes: 65536       # files larger than this are listed, not opened
     maxFiles: 4000            # hard cap on scanned files per workspace
     watch: true               # debounced watcher rescans on file changes
-    injectAgentsMd: true      # maintain the AGENTS.md managed block
-    agentsMdBlock: snippet    # snippet (default, short pointer) | map (full code map)
+    injectAgentsMd: true      # maintain the short pointer block in AGENTS.md
     useGitignore: true        # honor the root .gitignore
     symbols: true             # extract top-level symbols
     symbolBackend: auto       # auto | regex | lezer (CST parsing)

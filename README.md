@@ -174,9 +174,8 @@ dshwolf harness status                                # 只读查询：哪些 pr
 重扫：
 
 - **首次接触**：第一次调用 `wolf_*` 工具（或第一个带 `injectAgentsMd` 的
-  会话）即创建 `.dshwolf/`（含 `.gitignore`）、扫描一次工作区、按
-  `agentsMdBlock` 把短指引（默认 `snippet`）或完整地图写入 `AGENTS.md`。不需要
-  单独执行 init。
+  会话）即创建 `.dshwolf/`（含 `.gitignore`）、扫描一次工作区、把上游式
+  短指引写入 `AGENTS.md`。不需要单独执行 init。
 - **自动刷新**：防抖 watcher 在文件变更时重扫；`write`/`edit` 结果立即
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
 - **会话开始摘要**：每个新会话注入预算封顶的渐进摘要（状态文件索引、真正填写的
@@ -225,11 +224,10 @@ agent 不会重做已完成的工作
 插件从 harness token meter 读取真实用量写入账本
 ```
 
-代码地图通过两条路进入上下文：默认情况下插件在工作区 `AGENTS.md` 内维护一个
-**短指引块**（`snippet`，指向 `.dshwolf/OPENWOLF.md` / `cerebrum.md` /
-`anatomy.md`，你自己的内容从不被改动，相同内容绝不重写），完整地图留在
-`.dshwolf/anatomy.md` 与 `wolf_map` 工具里；把 `agentsMdBlock` 改成 `map` 则可
-像旧版一样把完整代码地图写进 `AGENTS.md` 受管块。
+代码地图不再写进 `AGENTS.md`：插件在工作区 `AGENTS.md` 内只维护一个**短指引块**
+（指向 `.dshwolf/OPENWOLF.md` / `cerebrum.md` / `anatomy.md`，你自己的内容从不被
+改动，相同内容绝不重写），与上游 OpenWolf 的做法一致；完整地图留在
+`.dshwolf/anatomy.md` 与 `wolf_map` 工具里。
 
 ## 上下文管理
 
@@ -300,12 +298,12 @@ provider 上报合计）：
 | 组件 | 频次 | 大小 |
 | --- | --- | --- |
 | 会话摘要（+维护提醒） | 会话开始 | ≤ 1,500 tokens（可配） |
-| `AGENTS.md` 块（`injectAgentsMd` 开启时） | 会话基线 | 默认 `snippet`（几十 tokens）；`map` 模式 ≤ `maxMapBytes`（16 KiB ≈ 4k tokens） |
+| `AGENTS.md` 短指引块（`injectAgentsMd` 开启时） | 会话基线 | 几十 tokens（指针，不是地图） |
 | 10 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
 | 2 条技能目录条目 | 会话基线 | ≈ 100 tokens |
 
 一次性小任务可考虑 `digestEnabled: false` / `injectAgentsMd: false` /
-调小 `maxMapBytes`，或保持默认的 `agentsMdBlock: snippet`。
+调小 `maxMapBytes`。
 
 ## 安全
 
@@ -434,12 +432,11 @@ cron 用的。
     enabled: true             # 总开关
     workspaceMode: all        # all | only（仅列出的工作区）| except（排除列出的工作区）
     workspaces: []            # 工作区根目录列表；一行路径/数组一项，支持 ~ 与带引号粘贴
-    maxMapBytes: 16384        # 注入/返回地图文本的上限（字节）
+    maxMapBytes: 16384        # wolf_map 返回地图文本的上限（字节）
     maxFileBytes: 65536       # 超过此大小的文件只列不读
     maxFiles: 4000            # 每个工作区扫描文件数上限
     watch: true               # 防抖 watcher，文件变更自动重扫
-    injectAgentsMd: true      # 维护 AGENTS.md 受管块
-    agentsMdBlock: snippet    # snippet（默认，短指引）| map（完整代码地图）
+    injectAgentsMd: true      # 维护 AGENTS.md 短指引块
     useGitignore: true        # 遵循根目录 .gitignore
     symbols: true             # 提取顶层符号
     symbolBackend: auto       # auto | regex | lezer（CST 解析）

@@ -34,7 +34,7 @@ import {
   scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
   DEFAULT_IGNORE_PATTERNS,
 } from './scanner.ts'
-import { injectBlock, injectRawBlock, renderMap, renderSnippetBlock } from './render.ts'
+import { injectRawBlock, renderMap, renderSnippetBlock } from './render.ts'
 import {
   WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens,
   DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SYMBOL_THRESHOLD_TOKENS,
@@ -57,7 +57,7 @@ export const inject = ['tools']
 
 /** User-facing configuration. */
 export interface Config {
-  /** Cap on the rendered map (bytes) used by AGENTS.md injection and wolf_map. */
+  /** Cap on the rendered map (bytes) returned by wolf_map. */
   maxMapBytes: number
   /** Files larger than this are listed but not opened. */
   maxFileBytes: number
@@ -65,10 +65,8 @@ export interface Config {
   maxFiles: number
   /** Watch the workspace and refresh the map on changes. */
   watch: boolean
-  /** Maintain the managed code-map block inside the instruction file. */
+  /** Maintain the managed pointer block inside the instruction file. */
   injectAgentsMd: boolean
-  /** Managed block content: the short pointer `snippet` (default) or the full `map`. */
-  agentsMdBlock: 'snippet' | 'map'
   /** Instruction file that receives the managed block (`AGENTS.md` or `CLAUDE.md`). */
   agentsMdFile: string
   /** Honor the workspace root `.gitignore`. */
@@ -141,7 +139,6 @@ export const Config: Schema<any, any> = Schema.object({
   maxFiles: Schema.number().min(1).max(100000).default(4000).volatile(),
   watch: Schema.boolean().default(true).volatile(),
   injectAgentsMd: Schema.boolean().default(true).volatile(),
-  agentsMdBlock: Schema.union(['snippet', 'map']).default('snippet').description('Managed AGENTS.md block: snippet (short pointer, default) or map (full code map).').volatile(),
   agentsMdFile: Schema.string().default('AGENTS.md').volatile(),
   useGitignore: Schema.boolean().default(true).volatile(),
   ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]).volatile(),
@@ -202,7 +199,7 @@ function scanOptionsOf(config: Config): ScanOptions {
     symbolBackend: config.symbolBackend,
     symbolThresholdTokens: config.symbolThresholdTokens,
     hidden: config.hidden,
-    // The instruction file carries the map block and the brain dir is
+    // The instruction file carries the managed pointer block and the brain dir is
     // infrastructure — both stay out of the map.
     extraIgnore: [...config.ignore, config.agentsMdFile, config.brainDir],
     useGitignore: config.useGitignore,
@@ -349,9 +346,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     let injectedBytes = 0
     if (config.injectAgentsMd) {
       const instructionFile = `${root}/${config.agentsMdFile}`
-      const result = config.agentsMdBlock === 'map'
-        ? await injectBlock(instructionFile, map, config.maxMapBytes)
-        : await injectRawBlock(instructionFile, renderSnippetBlock())
+      const result = await injectRawBlock(instructionFile, renderSnippetBlock())
       injected = result.changed
       agentsMd = result.path
       injectedBytes = result.blockBytes

@@ -1,8 +1,8 @@
 /**
  * Rendering: turns a {@link CodeMap} into a compact Markdown map for model
- * context, and manages the managed block inside `AGENTS.md` (or another
- * instruction file) that the harness preloads per session. The default block
- * is the short upstream-style pointer snippet; the full code map is opt-in.
+ * context, and manages the short upstream-style pointer block inside `AGENTS.md`
+ * (or another instruction file) that the harness preloads per session. The full
+ * code map stays in `.dshwolf/anatomy.md` and is returned by `wolf_map`.
  *
  * @module dsh-openwolf/render
  */
@@ -70,14 +70,8 @@ export function renderMap(map: CodeMap, maxBytes: number): { text: string; trunc
   return { text, truncated }
 }
 
-/** Render the full managed block for an instruction file. */
-export function renderBlock(map: CodeMap, maxBytes: number): string {
-  const { text } = renderMap(map, Math.max(512, maxBytes))
-  return `${WOLF_BLOCK_START}\n${text}\n${WOLF_BLOCK_END}`
-}
-
 /**
- * Short pointer block written to `AGENTS.md` by default (upstream OpenWolf's
+ * Short pointer block written to `AGENTS.md` (upstream OpenWolf's
  * agents-md-snippet pattern, adapted to `.dshwolf/`): the map itself stays in
  * `.dshwolf/anatomy.md` and is fetched on demand, so AGENTS.md stays small and
  * does not churn the repository on every rescan.
@@ -102,7 +96,7 @@ export function findBlock(fileText: string): { before: string; after: string } |
   }
 }
 
-/** Result of an {@link injectBlock} call. */
+/** Result of an {@link injectRawBlock} call. */
 export interface InjectResult {
   /** Absolute path of the instruction file. */
   path: string
@@ -113,19 +107,10 @@ export interface InjectResult {
 }
 
 /**
- * Replace (or append) the managed code-map block inside an instruction file
- * such as `AGENTS.md`. The rest of the file is preserved verbatim. Returns
+ * Replace (or append) a managed block inside an instruction file such as
+ * `AGENTS.md`. The rest of the file is preserved verbatim. Returns
  * `changed: false` when the new block equals the current one.
  */
-export async function injectBlock(
-  filePath: string,
-  map: CodeMap,
-  maxBytes: number,
-): Promise<InjectResult> {
-  return injectRawBlock(filePath, renderBlock(map, maxBytes))
-}
-
-/** Replace (or append) a managed block whose content is already rendered. */
 export async function injectRawBlock(filePath: string, block: string): Promise<InjectResult> {
   let existing = ''
   try {

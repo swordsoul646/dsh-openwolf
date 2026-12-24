@@ -88,6 +88,8 @@ Dashboard binds 127.0.0.1 + timing-safe token; arg arrays only (no shell interpo
 > `AGENTS.md` into every session "with its own byte budget and change tracking",
 > so writing the map there made it preload automatically — a zero-config drop-in
 > with no custom injection layer at the time.
+> As of the settings-panel release, `AGENTS.md` again receives only the
+> upstream-style short pointer block; the full-map block was removed.
 
 ## 3. Phased port plan
 

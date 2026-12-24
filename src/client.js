@@ -50,7 +50,6 @@ if (loader !== undefined) {
         { key: 'reinjectionInterval', group: 'session', kind: 'number' },
         // Code map and files.
         { key: 'injectAgentsMd', group: 'map', kind: 'bool' },
-        { key: 'agentsMdBlock', group: 'map', kind: 'enum', options: ['snippet', 'map'] },
         { key: 'agentsMdFile', group: 'map', kind: 'string' },
         { key: 'maxMapBytes', group: 'map', kind: 'number' },
         { key: 'rescanIntervalHours', group: 'map', kind: 'number' },
@@ -115,9 +114,7 @@ if (loader !== undefined) {
         'f.compactionSurvival': '压缩后恢复会话状态',
         'f.reinjectionInterval': '规则重申间隔（工具调用数，0 关闭）',
         'f.injectAgentsMd': '写入 AGENTS.md 指引块',
-        'f.injectAgentsMd.hint': '保存后运行 wolf_refresh（或等下一次扫描）才会写入/刷新 AGENTS.md。',
-        'f.agentsMdBlock': 'AGENTS.md 块内容',
-        'f.agentsMdBlock.hint': 'snippet：上游式短指引，指向 .dshwolf/OPENWOLF.md、cerebrum.md、anatomy.md（推荐）；map：写入完整代码地图。',
+        'f.injectAgentsMd.hint': '写入上游式短指引（指向 .dshwolf/OPENWOLF.md、cerebrum.md、anatomy.md）；保存后运行 wolf_refresh 才会刷新 AGENTS.md。',
         'f.agentsMdFile': '指令文件名',
         'f.maxMapBytes': '地图大小上限（字节）',
         'f.rescanIntervalHours': '摘要过期检查（小时）',
@@ -154,8 +151,6 @@ if (loader !== undefined) {
         'opt.symbolBackend.lezer': 'Lezer',
         'opt.sortBy.path': '按路径',
         'opt.sortBy.size': '按大小',
-        'opt.agentsMdBlock.snippet': '短指引（推荐）',
-        'opt.agentsMdBlock.map': '完整代码地图',
       }
 
       const en = {
@@ -193,10 +188,8 @@ if (loader !== undefined) {
         'f.interceptWrites': 'Write interception (change log)',
         'f.compactionSurvival': 'Restore session state after compaction',
         'f.reinjectionInterval': 'Rule reinjection interval (tool calls, 0 = off)',
-        'f.injectAgentsMd': 'Write the AGENTS.md pointer/map block',
-        'f.injectAgentsMd.hint': 'After saving, run wolf_refresh (or wait for the next scan) to write/refresh AGENTS.md.',
-        'f.agentsMdBlock': 'AGENTS.md block content',
-        'f.agentsMdBlock.hint': 'snippet: short upstream-style pointer to .dshwolf/OPENWOLF.md, cerebrum.md and anatomy.md (recommended); map: the full code map.',
+        'f.injectAgentsMd': 'Write the AGENTS.md pointer block',
+        'f.injectAgentsMd.hint': 'Writes the short upstream-style pointer to .dshwolf/OPENWOLF.md, cerebrum.md and anatomy.md; run wolf_refresh after saving to refresh AGENTS.md.',
         'f.agentsMdFile': 'Instruction file',
         'f.maxMapBytes': 'Map size limit (bytes)',
         'f.rescanIntervalHours': 'Digest staleness check (hours)',
@@ -233,8 +226,6 @@ if (loader !== undefined) {
         'opt.symbolBackend.lezer': 'Lezer',
         'opt.sortBy.path': 'By path',
         'opt.sortBy.size': 'By size',
-        'opt.agentsMdBlock.snippet': 'Short pointer (recommended)',
-        'opt.agentsMdBlock.map': 'Full code map',
       }
 
       const PAGE_CSS = `
@@ -392,14 +383,6 @@ if (loader !== undefined) {
           const resetBtn = overridden && writable ? h('button', { type: 'button', className: 'ow-reset', onClick: () => { void resetField(def.key) } }, t('reset')) : null
           const invalid = notice?.kind === 'invalid' && notice.field === def.key
           const invalidNote = invalid ? h('div', { className: 'ow-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('invalid')) : null
-
-          // The block-content choice only matters while the AGENTS.md block is enabled.
-          if (def.key === 'agentsMdBlock') {
-            const injectOn = Object.prototype.hasOwnProperty.call(edits, 'injectAgentsMd')
-              ? edits.injectAgentsMd === true
-              : values.injectAgentsMd === true
-            if (!injectOn) return null
-          }
 
           if (def.key === 'workspaces') {
             const currentList = Array.isArray(hasEdit ? edits.workspaces : values.workspaces)
