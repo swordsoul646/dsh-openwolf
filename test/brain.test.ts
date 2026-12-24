@@ -28,34 +28,33 @@ test('ensure creates the .dshwolf/ layout with defaults', async () => {
   assert.match(status, /## 🚀 Next phase/)
   const cerebrum = await readFile(join(root, '.dshwolf/cerebrum.md'), 'utf8')
   assert.match(cerebrum, /## Do-Not-Repeat/)
+  const gitignore = await readFile(join(root, '.dshwolf/.gitignore'), 'utf8')
+  assert.match(gitignore, /\*/)
   const config = await brain.readConfig()
-  assert.equal(config.openwolf.context.sessionDigestBudgetTokens, DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens)
-  assert.equal(config.openwolf.anatomy.rescanIntervalHours, 6)
+  assert.equal(config.openwolf.context.state_budgets?.['STATUS.md'], 1000)
+  assert.equal((config.openwolf.context as unknown as Record<string, unknown>).sessionDigestBudgetTokens, undefined)
 })
 
 test('readConfig deep-merges defaults into partial or malformed config files', async () => {
   const cfgPath = join(root, '.dshwolf/config.json')
   await writeFile(cfgPath, JSON.stringify({
     openwolf: {
-      context: { budgets: { 'deepseek-flash': 700 } },
-      anatomy: { rescanIntervalHours: 2 },
+      context: { budgets: { 'deepseek-flash': 700 }, state_budgets: { 'STATUS.md': 800 } },
       dashboard: { port: 4010 },
       customFlag: true,
     },
   }), 'utf8')
   const partial = await brain.readConfig()
-  assert.equal(partial.openwolf.context.sessionDigestBudgetTokens, 1500)
   assert.equal(partial.openwolf.context.budgets?.['deepseek-flash'], 700)
-  assert.equal(partial.openwolf.anatomy.rescanIntervalHours, 2)
-  assert.equal(partial.openwolf.anatomy.symbolThresholdTokens, 500)
+  assert.equal(partial.openwolf.context.state_budgets?.['STATUS.md'], 800)
+  assert.equal(partial.openwolf.context.state_budgets?.['cerebrum.md'], 2000)
   assert.equal(partial.openwolf.dashboard?.port, 4010)
   assert.equal((partial.openwolf as unknown as Record<string, unknown>).customFlag, true)
 
   await writeFile(cfgPath, JSON.stringify({ openwolf: { context: 'broken', anatomy: [] } }), 'utf8')
   const recovered = await brain.readConfig()
-  assert.equal(recovered.openwolf.context.sessionDigestBudgetTokens, 1500)
-  assert.equal(recovered.openwolf.anatomy.rescanIntervalHours, 6)
-  assert.equal(mergeConfigDefaults(null).openwolf.anatomy.symbolThresholdTokens, 500)
+  assert.equal(recovered.openwolf.context.state_budgets?.['STATUS.md'], 1000)
+  assert.equal(mergeConfigDefaults(null).openwolf.context.state_budgets?.['cerebrum.md'], 2000)
   await brain.writeConfig(DEFAULT_CONFIG)
 })
 
@@ -89,22 +88,16 @@ test('readBuglog normalizes a bare-array file on disk', async () => {
   }
 })
 
-test('digestBudget falls back to the default and honors per-agent budgets', async () => {
+test('digestBudget uses per-agent workspace budgets, then the panel fallback, then the default', async () => {
   assert.equal(await brain.digestBudget(), 1500)
-  assert.equal(await brain.digestBudget('claude'), 1500)
-  await brain.writeConfig({
-    openwolf: {
-      context: { sessionDigestBudgetTokens: 900, budgets: { claude: 400 } },
-      anatomy: { rescanIntervalHours: 3, symbolThresholdTokens: 300 },
-    },
-  })
-  assert.equal(await brain.digestBudget(), 900)
-  assert.equal(await brain.digestBudget('claude'), 400)
-  // A per-workspace explicit override still wins over the panel fallback.
-  assert.equal(await brain.digestBudget(undefined, 800), 900)
-  await brain.writeConfig(DEFAULT_CONFIG)
-  // With the default workspace config, the settings-panel budget applies.
+  assert.equal(await brain.digestBudget('claude', 800), 800)
+  await brain.writeConfig({ openwolf: { context: { budgets: { claude: 400 } } } })
+  assert.equal(await brain.digestBudget('claude', 800), 400)
   assert.equal(await brain.digestBudget(undefined, 800), 800)
+  // A legacy workspace budget key no longer overrides the plugin settings.
+  await writeFile(join(root, '.dshwolf/config.json'), JSON.stringify({ openwolf: { context: { sessionDigestBudgetTokens: 900 } } }), 'utf8')
+  assert.equal(await brain.digestBudget(undefined, 800), 800)
+  await brain.writeConfig(DEFAULT_CONFIG)
 })
 
 test('appendCerebrum inserts under an existing section and creates new ones', async () => {

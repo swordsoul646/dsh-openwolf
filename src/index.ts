@@ -34,8 +34,11 @@ import {
   scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
   DEFAULT_IGNORE_PATTERNS,
 } from './scanner.ts'
-import { injectBlock, renderMap } from './render.ts'
-import { WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens } from './brain.ts'
+import { injectBlock, injectRawBlock, renderMap, renderSnippetBlock } from './render.ts'
+import {
+  WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens,
+  DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SYMBOL_THRESHOLD_TOKENS,
+} from './brain.ts'
 import {
   buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, extractTopRules, type TokenEstimator,
 } from './digest.ts'
@@ -64,6 +67,8 @@ export interface Config {
   watch: boolean
   /** Maintain the managed code-map block inside the instruction file. */
   injectAgentsMd: boolean
+  /** Managed block content: the short pointer `snippet` (default) or the full `map`. */
+  agentsMdBlock: 'snippet' | 'map'
   /** Instruction file that receives the managed block (`AGENTS.md` or `CLAUDE.md`). */
   agentsMdFile: string
   /** Honor the workspace root `.gitignore`. */
@@ -136,6 +141,7 @@ export const Config: Schema<any, any> = Schema.object({
   maxFiles: Schema.number().min(1).max(100000).default(4000).volatile(),
   watch: Schema.boolean().default(true).volatile(),
   injectAgentsMd: Schema.boolean().default(true).volatile(),
+  agentsMdBlock: Schema.union(['snippet', 'map']).default('snippet').description('Managed AGENTS.md block: snippet (short pointer, default) or map (full code map).').volatile(),
   agentsMdFile: Schema.string().default('AGENTS.md').volatile(),
   useGitignore: Schema.boolean().default(true).volatile(),
   ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]).volatile(),
@@ -146,9 +152,9 @@ export const Config: Schema<any, any> = Schema.object({
   sortBy: Schema.union(['path', 'size']).default('path').volatile(),
   brainEnabled: Schema.boolean().default(true).volatile(),
   brainDir: Schema.string().default(DEFAULT_BRAIN_DIR).volatile(),
-  sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(1500).volatile(),
-  rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(6).volatile(),
-  symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(500).volatile(),
+  sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(DEFAULT_SESSION_DIGEST_BUDGET_TOKENS).volatile(),
+  rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(DEFAULT_RESCAN_INTERVAL_HOURS).volatile(),
+  symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(DEFAULT_SYMBOL_THRESHOLD_TOKENS).volatile(),
   digestEnabled: Schema.boolean().default(true).volatile(),
   interceptReads: Schema.boolean().default(true).volatile(),
   duplicateReadMode: Schema.union(['warn', 'deny', 'off']).default('warn').volatile(),
@@ -342,7 +348,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     let agentsMd: string | null = null
     let injectedBytes = 0
     if (config.injectAgentsMd) {
-      const result = await injectBlock(`${root}/${config.agentsMdFile}`, map, config.maxMapBytes)
+      const instructionFile = `${root}/${config.agentsMdFile}`
+      const result = config.agentsMdBlock === 'map'
+        ? await injectBlock(instructionFile, map, config.maxMapBytes)
+        : await injectRawBlock(instructionFile, renderSnippetBlock())
       injected = result.changed
       agentsMd = result.path
       injectedBytes = result.blockBytes

@@ -5,10 +5,10 @@
  * a running harness by reusing the library (scanner/brain/render/digest).
  * Importable for tests: `main(argv, io)`.
  */
-import { WolfBrain } from '../lib/brain.js'
+import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS } from '../lib/brain.js'
 import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
 import { findEntries, buildFocusedMap } from '../lib/query.js'
-import { injectBlock } from '../lib/render.js'
+import { injectRawBlock, renderSnippetBlock } from '../lib/render.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
 import { startDashboard } from '../lib/dashboard.js'
 import { parseCron, dueTasks, nextMinuteDelay } from '../lib/cron.js'
@@ -94,7 +94,6 @@ const USAGE = `usage: dshwolf <command> [args]
 
   Brain lifecycle
     dshwolf init [dir]            initialize .dshwolf/ brain
-                                  (--agent <profile|all|deepseek-harness> also wires the harness)
     dshwolf scan [dir]            rescan + pin state + render anatomy.md + inject AGENTS.md
     dshwolf scan --check [dir]    verify index vs filesystem (CI-friendly; exit 1 on drift)
     dshwolf status [dir]          brain health: config, scan state, ledger, memory/buglog
@@ -130,10 +129,10 @@ const USAGE = `usage: dshwolf <command> [args]
     dshwolf backups [dir]         list timestamped .dshwolf backups
     dshwolf restore [dir] [tag]   restore .dshwolf from a backup (newest by default)
 
-  Harness wiring (standalone installs)
+  Harness status (read-only)
     dshwolf harness status        list DSH profiles and whether ${PACKAGE_NAME} is wired
-    dshwolf harness add [name]    wire + pnpm-install ${PACKAGE_NAME} into a profile
-                                  (default: web; --no-install to only edit package.json)
+
+  Wire the plugin with DSH itself: dsh plugin --profile <name> add ${PACKAGE_NAME}
 
 Options:
   -h, --help                      show this help
@@ -197,13 +196,13 @@ const HELP_BUG = `usage: dshwolf bug search <term>
   Search .dshwolf/buglog.json for matching entries (prevents re-debugging
   already-fixed issues). Use --dir= for a specific workspace.`
 
-const HELP_HARNESS = `usage: dshwolf harness <status|add> [name]
+const HELP_HARNESS = `usage: dshwolf harness status
 
   dshwolf harness status           list DSH profiles and whether ${PACKAGE_NAME} is wired
-  dshwolf harness add [name]       wire ${PACKAGE_NAME} into a profile's package.json
-                                   (default profile: web) and run pnpm install —
-                                   then restart the harness. Use --no-install to
-                                   only edit package.json (e.g. for CI).`
+
+  dshwolf does not modify DSH profiles. Wire the plugin through DSH itself:
+    dsh plugin --profile <name> add ${PACKAGE_NAME}
+  or use Plugins → Add plugin in the DSH GUI.`
 
 const HELP_IMPORT = `usage: dshwolf import-openwolf [dir]
 
@@ -495,53 +494,6 @@ function profilesDirOf() {
     : join(homedir(), '.dsh', 'profiles')
 }
 
-/**
- * Wire this package into one profile: add the dependency + bundle row to its
- * package.json, and (unless `noInstall`) run pnpm install there. Returns the
- * process exit code. Shared by `dshwolf harness add` and
- * `dshwolf init --agent <profile>`.
- */
-async function wireIntoProfile(profilesDir, profileName, io, { noInstall = false } = {}) {
-  const pkgPath = join(profilesDir, profileName, 'package.json')
-  if (!existsSync(pkgPath)) {
-    io.err(`no profile '${profileName}' at ${pkgPath}`)
-    return 1
-  }
-  const doc = JSON.parse(await readFile(pkgPath, 'utf8'))
-  doc.dependencies = doc.dependencies ?? {}
-  doc.dependencies[PACKAGE_NAME] = PACKAGE_VERSION
-  doc.dsh = doc.dsh ?? { profile: { bundles: [] } }
-  doc.dsh.profile = doc.dsh.profile ?? { bundles: [] }
-  if (!doc.dsh.profile.bundles.includes(PACKAGE_NAME)) doc.dsh.profile.bundles.push(PACKAGE_NAME)
-  await writeFile(pkgPath, JSON.stringify(doc, null, 2) + '\n', 'utf8')
-  const profileDir = join(profilesDir, profileName)
-  if (noInstall) {
-    io.out(`✓ ${PACKAGE_NAME}@${PACKAGE_VERSION} wired into profile '${profileName}' (run pnpm install in ${profileDir} to finish)`)
-    return 0
-  }
-  // One-command wiring: install the dependency inside the profile too.
-  // pnpm output is suppressed — the user only needs the outcome.
-  const installCode = await new Promise((resolve) => {
-    // Windows ships pnpm as a .cmd shim; run it via cmd.exe with an
-    // argument array (no shell execution, no string interpolation).
-    const child =
-      process.platform === 'win32'
-        ? spawn('cmd.exe', ['/c', 'pnpm', 'install', '--registry=https://registry.npmjs.org', '--no-frozen-lockfile'], { cwd: profileDir, stdio: 'ignore' })
-        : spawn('pnpm', ['install', '--registry=https://registry.npmjs.org', '--no-frozen-lockfile'], { cwd: profileDir, stdio: 'ignore' })
-    child.on('error', (e) => {
-      io.err(`✗ could not run pnpm: ${e.message} (run it manually: cd ${profileDir} && pnpm install)`)
-      resolve(null)
-    })
-    child.on('close', (code) => resolve(code))
-  })
-  if (installCode !== 0) {
-    io.err(`✗ pnpm install failed (run it manually: cd ${profileDir} && pnpm install)`)
-    return 1
-  }
-  io.out(`✓ ${PACKAGE_NAME}@${PACKAGE_VERSION} installed into profile '${profileName}'. Restart the harness (dsh web) to activate it.`)
-  return 0
-}
-
 /** Run the CLI. Returns the process exit code. */
 export async function main(argv = [], io = { out: console.log, err: console.error }) {
   const [cmd, ...rest] = argv
@@ -563,37 +515,16 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     case 'init': {
       await brain.ensure()
       io.out(`brain initialized at ${join(dir, '.dshwolf')}`)
-      // `dshwolf init --agent <name>` mirrors `openwolf init --agent claude`:
-      // after initializing the brain, also wire the plugin into the harness.
-      // Names: a profile name ('web', 'headless'), 'all' for every profile, or
-      // 'deepseek-harness'/'dsh'/'harness' as aliases for the default 'web'.
+      // The CLI does not edit DSH profiles; DSH's own plugin management
+      // (dsh plugin add / Plugins → Add plugin) owns that state.
       const agent = flagValue(rest, 'agent', undefined)
-      if (agent === undefined) return 0
-      const profilesDir = profilesDirOf()
-      const noInstall = rest.includes('--no-install')
-      const alias = (n) => (n === 'deepseek-harness' || n === 'dsh' || n === 'harness' ? 'web' : n)
-      if (agent === 'all') {
-        let names = []
-        try {
-          names = (await readdir(profilesDir, { withFileTypes: true }))
-            .filter((e) => e.isDirectory() && existsSync(join(profilesDir, e.name, 'package.json')))
-            .map((e) => e.name)
-            .sort()
-        } catch {
-          io.err(`no DSH profiles dir at ${profilesDir}`)
-          return 1
-        }
-        if (names.length === 0) {
-          io.err(`no DSH profiles found at ${profilesDir}`)
-          return 1
-        }
-        let failed = 0
-        for (const name of names) {
-          failed += (await wireIntoProfile(profilesDir, name, io, { noInstall })) !== 0 ? 1 : 0
-        }
-        return failed === 0 ? 0 : 1
+      if (agent !== undefined) {
+        io.err('dshwolf no longer edits DSH profiles itself — DSH owns profile management.')
+        io.err(agent === 'all'
+          ? `Wire each profile with: dsh plugin --profile <name> add ${PACKAGE_NAME}`
+          : `Wire it with: dsh plugin --profile ${agent === 'deepseek-harness' || agent === 'dsh' || agent === 'harness' ? 'web' : agent} add ${PACKAGE_NAME}`)
       }
-      return wireIntoProfile(profilesDir, alias(agent), io, { noInstall })
+      return 0
     }
     case 'scan': {
       const check = rest.includes('--check')
@@ -610,7 +541,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
         await brain.syncAnatomy(map)
         await brain.writeAnatomyIndex(map)
-        const injected = await injectBlock(join(dir, 'AGENTS.md'), map, 16384)
+        const injected = await injectRawBlock(join(dir, 'AGENTS.md'), renderSnippetBlock())
         io.out(`scanned ${map.totalFiles} files · ${map.totalLines} lines${injected.changed ? ' · AGENTS.md updated' : ''}`)
         return 0
       }
@@ -708,14 +639,13 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     }
     case 'status': {
       await brain.ensure()
-      const config = await brain.readConfig()
       const state = await brain.readScanState()
       const ledger = await brain.readLedger()
       const buglog = await brain.readBuglog()
       if (rest.includes('--json')) {
         io.out(JSON.stringify({
-          dir, digestBudget: config.openwolf.context.sessionDigestBudgetTokens,
-          rescanHours: config.openwolf.anatomy.rescanIntervalHours,
+          dir, digestBudget: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
+          rescanHours: DEFAULT_RESCAN_INTERVAL_HOURS,
           lastScanned: state.last_scanned ?? null, gitHead: state.git_head ?? null,
           totalFiles: state.total_files ?? 0, sessions: ledger.lifetime.total_sessions,
           bugs: buglog.bugs.length,
@@ -725,7 +655,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       io.out(
         [
           `brain: ${join(dir, '.dshwolf')}`,
-          `config: digestBudget=${config.openwolf.context.sessionDigestBudgetTokens} · rescan=${config.openwolf.anatomy.rescanIntervalHours}h`,
+          `config: digestBudget=${DEFAULT_SESSION_DIGEST_BUDGET_TOKENS} · rescan=${DEFAULT_RESCAN_INTERVAL_HOURS}h (plugin defaults)`,
           `scan: ${state.last_scanned ?? 'never'}${state.git_head !== undefined ? ` · HEAD ${state.git_head.slice(0, 8)}` : ''} · ${state.total_files ?? 0} files`,
           `ledger: ${ledger.lifetime.total_sessions} sessions`,
           `memory: tracked · buglog: ${buglog.bugs.length} bugs`,
@@ -1329,20 +1259,14 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       return 2
     }
     case 'harness': {
-      // `dshwolf harness status|add [name]` — detect DSH profiles and wire the
-      // plugin into one. Mirrors OpenWolf's `openwolf init` "auto-wire" step:
-      // DSH is the agent platform itself, so wiring = editing the profile's
-      // package.json (dependencies + bundles) instead of installing hook files.
+      // `dshwolf harness status` — read-only: which DSH profiles have the
+      // plugin wired. Profile changes belong to DSH's own management surface.
       const action = rest[0] ?? 'status'
       if (rest.includes('--help') || rest.includes('-h')) {
         io.out(HELP_HARNESS)
         return 0
       }
-      // Env-overridable for tests: DSH_WOLF_PROFILES_DIR.
-      const profilesDir =
-        process.env.DSH_WOLF_PROFILES_DIR !== undefined
-          ? resolve(process.env.DSH_WOLF_PROFILES_DIR)
-          : join(homedir(), '.dsh', 'profiles')
+      const profilesDir = profilesDirOf()
       if (action === 'status') {
         let names = []
         try {
@@ -1374,11 +1298,12 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 0
       }
       if (action === 'add') {
-        const profileName = rest.slice(1).find((a) => !a.startsWith('-')) ?? 'web'
-        const noInstall = rest.includes('--no-install')
-        return wireIntoProfile(profilesDir, profileName, io, { noInstall })
+        io.err('`dshwolf harness add` was removed — DSH owns profile management.')
+        io.err(`Use: dsh plugin --profile <name> add ${PACKAGE_NAME}`)
+        io.err('or Plugins → Add plugin in the DSH GUI.')
+        return 2
       }
-      io.err('usage: dshwolf harness status | dshwolf harness add [profile-name]')
+      io.err('usage: dshwolf harness status')
       return 2
     }
     default:

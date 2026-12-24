@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { scanCodebase } from '../src/scanner.ts'
-import { renderMap, injectBlock, findBlock, WOLF_BLOCK_START, WOLF_BLOCK_END } from '../src/render.ts'
+import { renderMap, renderSnippetBlock, injectBlock, injectRawBlock, findBlock, WOLF_BLOCK_START, WOLF_BLOCK_END } from '../src/render.ts'
 import type { ScanOptions } from '../src/types.ts'
 
 const opts: ScanOptions = {
@@ -83,4 +83,22 @@ test('findBlock locates the managed block', () => {
   assert.equal(found.before, 'head\n')
   assert.equal(found.after, 'tail\n')
   assert.equal(findBlock('no markers'), null)
+})
+
+test('renderSnippetBlock is a short pointer block pointing at .dshwolf/', () => {
+  const block = renderSnippetBlock()
+  assert.ok(block.startsWith(WOLF_BLOCK_START))
+  assert.ok(block.endsWith(WOLF_BLOCK_END))
+  assert.match(block, /\.dshwolf\/OPENWOLF\.md/)
+  assert.match(block, /\.dshwolf\/cerebrum\.md/)
+  assert.match(block, /\.dshwolf\/anatomy\.md/)
+  assert.ok(block.length < 1000, 'snippet stays small')
+})
+
+test('injectRawBlock writes the snippet block idempotently', async () => {
+  const file = join(root, 'SNIPPET-AGENTS.md')
+  const first = await injectRawBlock(file, renderSnippetBlock())
+  assert.equal(first.changed, true)
+  const second = await injectRawBlock(file, renderSnippetBlock())
+  assert.equal(second.changed, false)
 })

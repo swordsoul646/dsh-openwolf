@@ -17,6 +17,12 @@ promoted to `latest` when verified. Version history follows
   `except`) and `workspaces`: in an out-of-scope workspace `wolf_*` tools refuse
   to run and the digest, read/write interception, watcher and auto-rescan skip
   it — no `.dshwolf/` is created there.
+- **`agentsMdBlock: snippet | map` (default `snippet`).** The managed `AGENTS.md`
+  block now writes upstream OpenWolf's short pointer snippet (pointing at
+  `.dshwolf/OPENWOLF.md`, `cerebrum.md`, `anatomy.md`) by default; the full code
+  map in `AGENTS.md` is opt-in via `agentsMdBlock: map`.
+- **`.dshwolf/.gitignore`.** The lazily created brain writes its own `.gitignore`
+  (when absent) so the workspace does not gain untracked brain files.
 - **OpenWolf 2.5.3 alignment for the applicable DSH behaviors.** The fork now
   covers the P0/P1/P2 items from `docs/OPENWOLF-2.5.3-GAP.md`, with DSH-native
   implementations and independent MIT code:
@@ -40,8 +46,8 @@ promoted to `latest` when verified. Version history follows
 ### Fixed
 
 - **The settings panel's digest budget is live.** `sessionDigestBudgetTokens`
-  from the plugin settings now feeds the session digest budget whenever the
-  workspace `.dshwolf/config.json` does not carry an explicit override.
+  from the plugin settings now feeds the session digest budget; per-agent
+  `budgets` in `.dshwolf/config.json` still override it for that agent.
 - **Session digest is injected again on DSH >= 0.4.** Current DSH no longer
   emits `agent/session-start` (the event is absent from the running catalog);
   the lifecycle event is `agent/created`, which is serial and awaited with the
@@ -67,6 +73,18 @@ promoted to `latest` when verified. Version history follows
 
 ### Changed
 
+- **Single source for the duplicated knobs.** `sessionDigestBudgetTokens`,
+  `rescanIntervalHours`, and `symbolThresholdTokens` now live only in the plugin
+  settings (the settings panel); their old keys in `.dshwolf/config.json` are no
+  longer read.
+- **The CLI no longer edits DSH profiles.** `dshwolf harness add` was removed and
+  `dshwolf init --agent` only prints the matching DSH command; profile wiring is
+  done by DSH itself (`dsh plugin --profile <name> add @frankrwu/dsh-openwolf`
+  or Plugins → Add plugin). `dshwolf harness status` stays read-only.
+- **The workspace switch is the trust boundary.** An enabled workspace runs the
+  full plugin (protocol and memory content included); an out-of-scope workspace
+  runs nothing, with no partial injection and no silent skip. There is no
+  OS-level protected-runtime/ACL gate (which is always false on win32).
 - **Scope made explicit.** READMEs, docs, the generated `OPENWOLF.md` protocol,
   the settings page title and the package description now state that
   dsh-openwolf is the DeepSeek Harness plugin (and its companion `dshwolf` CLI),
@@ -77,11 +95,11 @@ promoted to `latest` when verified. Version history follows
 
 - **Published as `@frankrwu/dsh-openwolf`.** The fork's npm name moved from the
   unscoped `dsh-openwolf` to the `@frankrwu` scope, so `cordis.patch.yml`'s
-  bundle row and the CLI's profile wiring (`harness add/status`,
-  `init --agent`) now use the scoped name, while `repository`, `bugs`, and
+  bundle row and the read-only `harness status` command use the scoped name, while `repository`, `bugs`, and
   `homepage` point at `swordsoul646/dsh-openwolf`. Profiles still wired to the
-  old unscoped name must re-run `dshwolf harness add <profile>` (or update
-  `dependencies` and `dsh.profile.bundles` in `package.json`) before restarting.
+  old unscoped name must update `dependencies` and `dsh.profile.bundles` in the
+  profile (for example with `dsh plugin --profile <name> add @frankrwu/dsh-openwolf`)
+  before restarting.
 
 - **`engines.dsh` is now `^0.4.0-alpha.1`.** The previous
   `>=0.1.0-rc.6 <0.3.0` range stopped matching DSH 0.3.0 and later, so the host

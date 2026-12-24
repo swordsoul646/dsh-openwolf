@@ -83,7 +83,7 @@ test('dshwolf init creates the brain', async () => {
   await assert.rejects(() => readFile(join(dir, '.dshwolf/config.json'), 'utf8').then(() => Promise.reject(new Error('missing'))), /missing/)
 })
 
-test('dshwolf init --agent deepseek-harness initializes brain AND wires the default profile', async () => {
+test('dshwolf init --agent no longer edits DSH profiles; it points at the DSH command', async () => {
   const profiles = await mkdtemp(join(tmpdir(), 'openwolf-init-agent-'))
   await mkdir(join(profiles, 'web'), { recursive: true })
   await writeFile(join(profiles, 'web/package.json'), JSON.stringify({
@@ -95,68 +95,16 @@ test('dshwolf init --agent deepseek-harness initializes brain AND wires the defa
   process.env.DSH_WOLF_PROFILES_DIR = profiles
   try {
     out = ''
-    // --no-install keeps the test hermetic (no pnpm run, no network).
+    err = ''
     assert.equal(await main(['init', dir, '--agent', 'deepseek-harness', '--no-install'], io), 0)
     assert.match(out, /brain initialized/)
-    assert.match(out, /wired into profile 'web'/)
+    assert.match(err, /dsh plugin --profile web add @frankrwu\/dsh-openwolf/)
     const doc = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'], 'dependency added to web profile')
-    assert.ok(doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf'), 'bundle registered')
-    // Aliases map to the same default profile.
-    for (const alias of ['dsh', 'harness']) {
-      out = ''
-      assert.equal(await main(['init', dir, '--agent', alias, '--no-install'], io), 0)
-      assert.match(out, /wired into profile 'web'/)
-    }
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
+    assert.equal(doc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'profile is not modified')
 
-test('dshwolf init --agent <profile> wires that profile; --agent all wires every profile', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-init-agent2-'))
-  for (const name of ['web', 'headless']) {
-    await mkdir(join(profiles, name), { recursive: true })
-    await writeFile(join(profiles, `${name}/package.json`), JSON.stringify({
-      name: `dsh-profile-${name}`, private: true,
-      dependencies: {},
-      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
-    }))
-  }
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    out = ''
-    assert.equal(await main(['init', dir, '--agent', 'headless', '--no-install'], io), 0)
-    assert.match(out, /wired into profile 'headless'/)
-    const doc = JSON.parse(await readFile(join(profiles, 'headless/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'])
-    const webDoc = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.equal(webDoc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'web untouched by headless-only init')
-    // --agent all wires every profile.
-    out = ''
-    assert.equal(await main(['init', dir, '--agent', 'all', '--no-install'], io), 0)
-    assert.match(out, /wired into profile 'web'/)
-    assert.match(out, /wired into profile 'headless'/)
-    const webDoc2 = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.ok(webDoc2.dependencies['@frankrwu/dsh-openwolf'], 'web wired by --agent all')
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf init --agent <unknown> fails cleanly', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-init-agent-bad-'))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
     err = ''
-    assert.equal(await main(['init', dir, '--agent', 'nope', '--no-install'], io), 1)
-    assert.match(err, /no profile 'nope'/)
+    assert.equal(await main(['init', dir, '--agent', 'all', '--no-install'], io), 0)
+    assert.match(err, /dsh plugin --profile <name> add @frankrwu\/dsh-openwolf/)
   } finally {
     if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
     else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
@@ -215,7 +163,7 @@ test('--help / -h / bare invocation print grouped usage and exit 0', async () =>
     assert.match(out, /Memory & bugs/)
     assert.match(out, /Scheduling & serving/)
     assert.match(out, /Registry & backups/)
-    assert.match(out, /Harness wiring/)
+    assert.match(out, /Harness status/)
     assert.match(out, /--version/)
   }
 })
@@ -235,7 +183,7 @@ test('subcommand help: cron/daemon/bug/harness --help and bare invocation', asyn
     [['daemon'], /usage: dshwolf daemon/],
     [['bug', '--help'], /usage: dshwolf bug search/],
     [['bug'], /usage: dshwolf bug search/],
-    [['harness', '--help'], /usage: dshwolf harness <status\|add>/],
+    [['harness', '--help'], /usage: dshwolf harness status/],
     [['harness', '-h'], /usage: dshwolf harness/],
   ]
   for (const [args, re] of cases) {
@@ -467,8 +415,8 @@ test('dshwolf harness status lists profiles and wiring', async () => {
   }
 })
 
-test('dshwolf harness add wires the plugin into a profile', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-add-'))
+test('dshwolf harness add was removed and does not touch profiles', async () => {
+  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-bad-'))
   await mkdir(join(profiles, 'cli'), { recursive: true })
   await writeFile(join(profiles, 'cli/package.json'), JSON.stringify({
     name: 'dsh-profile-cli', private: true,
@@ -478,35 +426,12 @@ test('dshwolf harness add wires the plugin into a profile', async () => {
   const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
   process.env.DSH_WOLF_PROFILES_DIR = profiles
   try {
-    // --no-install keeps the test hermetic (no pnpm run, no network).
-    out = ''
-    assert.equal(await main(['harness', 'add', 'cli', '--no-install'], io), 0)
-    assert.match(out, /✓ @frankrwu\/dsh-openwolf@/)
-    assert.match(out, /run pnpm install/)
-    const doc = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'], 'dependency added')
-    assert.ok(doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf'), 'bundle registered')
-    assert.ok(!doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf') === false, 'no duplicate bundle')
-    // Idempotent: a second add does not duplicate the bundle entry.
-    out = ''
-    assert.equal(await main(['harness', 'add', 'cli', '--no-install'], io), 0)
-    const doc2 = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
-    assert.equal(doc2.dsh.profile.bundles.filter((b) => b === '@frankrwu/dsh-openwolf').length, 1)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf harness add rejects an unknown profile', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-bad-'))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
     err = ''
-    assert.equal(await main(['harness', 'add', 'nope'], io), 1)
-    assert.match(err, /no profile 'nope'/)
+    assert.equal(await main(['harness', 'add', 'cli'], io), 2)
+    assert.match(err, /removed/)
+    assert.match(err, /dsh plugin --profile <name> add @frankrwu\/dsh-openwolf/)
+    const doc = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
+    assert.equal(doc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'profile is not modified')
   } finally {
     if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
     else process.env.DSH_WOLF_PROFILES_DIR = oldEnv

@@ -1,7 +1,8 @@
 /**
  * Rendering: turns a {@link CodeMap} into a compact Markdown map for model
  * context, and manages the managed block inside `AGENTS.md` (or another
- * instruction file) that the harness preloads per session.
+ * instruction file) that the harness preloads per session. The default block
+ * is the short upstream-style pointer snippet; the full code map is opt-in.
  *
  * @module dsh-openwolf/render
  */
@@ -75,6 +76,21 @@ export function renderBlock(map: CodeMap, maxBytes: number): string {
   return `${WOLF_BLOCK_START}\n${text}\n${WOLF_BLOCK_END}`
 }
 
+/**
+ * Short pointer block written to `AGENTS.md` by default (upstream OpenWolf's
+ * agents-md-snippet pattern, adapted to `.dshwolf/`): the map itself stays in
+ * `.dshwolf/anatomy.md` and is fetched on demand, so AGENTS.md stays small and
+ * does not churn the repository on every rescan.
+ */
+export const AGENTS_MD_SNIPPET = `# dsh-openwolf
+
+This project uses dsh-openwolf for context management. Read and follow .dshwolf/OPENWOLF.md at session start. Check .dshwolf/cerebrum.md before generating code. Grep .dshwolf/anatomy.md for a file's path before reading it (never read the whole index). Prefer the wolf_map and wolf_file tools for a compact view.`
+
+/** Render the short managed block for an instruction file. */
+export function renderSnippetBlock(): string {
+  return `${WOLF_BLOCK_START}\n${AGENTS_MD_SNIPPET}\n${WOLF_BLOCK_END}`
+}
+
 /** Locate the managed block in an instruction file's text, if present. */
 export function findBlock(fileText: string): { before: string; after: string } | null {
   const start = fileText.indexOf(WOLF_BLOCK_START)
@@ -106,7 +122,11 @@ export async function injectBlock(
   map: CodeMap,
   maxBytes: number,
 ): Promise<InjectResult> {
-  const block = renderBlock(map, maxBytes)
+  return injectRawBlock(filePath, renderBlock(map, maxBytes))
+}
+
+/** Replace (or append) a managed block whose content is already rendered. */
+export async function injectRawBlock(filePath: string, block: string): Promise<InjectResult> {
   let existing = ''
   try {
     existing = await readFile(filePath, 'utf8')

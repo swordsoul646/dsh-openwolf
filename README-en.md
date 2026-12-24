@@ -119,21 +119,12 @@ dshwolf init . && dshwolf scan .  # initialize + index the current directory
 
 **To also enable it inside the harness** (so sessions get the tools, session
 digest, and read/write interception — not just the CLI), wire the installed
-package into a profile — one command does the wiring *and* installs the
-dependency:
+package into a profile through DSH's own plugin management:
 
 ```bash
-dshwolf init . --agent deepseek-harness   # initialize + wire the default profile (web)
-dsh web                                   # restart the harness (or restart the GUI)
-```
-
-Or pick a specific profile / all profiles:
-
-```bash
-dshwolf init . --agent headless           # wire the 'headless' profile
-dshwolf init . --agent all                # wire every profile
-dshwolf harness status                    # see which profiles have it wired
-dshwolf harness add web                   # wire + install into one profile explicitly
+dsh plugin --profile web add @frankrwu/dsh-openwolf   # DSH's entry point; Plugins → Add plugin works in the GUI too
+dsh web                                               # restart the harness (or restart the GUI)
+dshwolf harness status                                # read-only: which profiles have it wired
 ```
 
 > **Why this step exists.** The CLI and the harness plugin are two frontends
@@ -141,13 +132,12 @@ dshwolf harness add web                   # wire + install into one profile expl
 > memory, buglog, ledger) is exactly what the harness reads. But a global
 > `npm install` is invisible to the harness: it only resolves packages
 > declared in your profile's `dependencies` (verified: a global copy is *not*
-> resolvable from the profile's `node_modules`). `dshwolf init --agent` (and
-> `harness add`) register the dependency + bundle row **and run `pnpm install`
-> for you** — mirroring `openwolf init --agent claude` doing the whole setup
-> in one shot (`--no-install` edits only, e.g. in CI). Both frontends then
-> work side by side — CLI for humans and cron, plugin for sessions, one
-> shared brain. DSH *is* the agent platform, so "wiring" is a one-line
-> profile registration instead of OpenWolf's hook-file installation.
+> resolvable from the profile's `node_modules`). `dshwolf` no longer edits
+> profiles itself: `harness add` was removed and `init --agent` only prints
+> the matching `dsh plugin` command. Both frontends then work side by side —
+> CLI for humans and cron, plugin for sessions, one shared brain. DSH is the
+> agent platform, so DSH's own plugin management owns "wiring" instead of
+> OpenWolf's hook-file installation.
 
 Installing from a git URL or a local checkout needs extra build
 authorization — see [Installing from Source](docs/INSTALL-FROM-SOURCE.md) for
@@ -181,7 +171,8 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 | `token-ledger.json` | Measured token usage, per session and per agent |
 | `hooks/` | Session state, scan state (git HEAD pin), precompact snapshots |
 | `hooks/sessions/` | Per-session state files (ranged reads, duplicate reads, budget warnings) |
-| `config.json` | Configuration, including the session-digest budget |
+| `config.json` | Workspace-level config: per-agent digest budgets, state-file budgets, dashboard port |
+| `.gitignore` | Keeps `.dshwolf/` untracked (an existing user `.gitignore` is not overwritten) |
 | `OPENWOLF.md` | The operating protocol your agents follow |
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
 | `archive/` | Old memory rows moved by `memory archive` |
@@ -203,8 +194,9 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 its first use in a workspace and rescans automatically:
 
 - **First contact**: the first `wolf_*` tool call (or the first session with
-  `injectAgentsMd`) creates `.dshwolf/`, scans the workspace once, and injects
-  the map into `AGENTS.md`. No `init` step required.
+  `injectAgentsMd`) creates `.dshwolf/` (with its `.gitignore`), scans the
+  workspace once, and writes the pointer snippet (default) or full map into
+  `AGENTS.md` according to `agentsMdBlock`. No `init` step required.
 - **Auto-refresh**: a debounced watcher rescans on file changes; `write`/`edit`
   results re-analyze the single changed file immediately, so the map and
   `anatomy.md` stay fresh while you work.
@@ -260,10 +252,12 @@ The plugin reads the real token usage from the harness token meter into
 the ledger
 ```
 
-The harness preloads the code map through the built-in `agent-instructions`
-plugin: the plugin maintains a marker-fenced block inside your workspace
-`AGENTS.md` (your own content is never touched, an identical block is never
-rewritten), so every session starts with the map already in context.
+The code map reaches context through two paths: by default the plugin maintains
+a **short pointer block** in `AGENTS.md` (`snippet`, pointing at
+`.dshwolf/OPENWOLF.md` / `cerebrum.md` / `anatomy.md`; your own content is never
+touched, an identical block is never rewritten), while the full map stays in
+`.dshwolf/anatomy.md` and the `wolf_map` tool. Set `agentsMdBlock: map` to write
+the full code map into the managed `AGENTS.md` block as before.
 
 ## Context Management
 
@@ -344,12 +338,13 @@ What the plugin adds per session:
 | Component | Per | Size |
 | --- | --- | --- |
 | Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
-| `AGENTS.md` map block (when `injectAgentsMd`) | session baseline | ≤ `maxMapBytes` (16 KiB ≈ 4k tokens) |
+| `AGENTS.md` block (when `injectAgentsMd`) | session baseline | default `snippet` (a few dozen tokens); `map` mode ≤ `maxMapBytes` (16 KiB ≈ 4k tokens) |
 | 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
 | 2 skill catalog entries | session baseline | ≈ 100 tokens |
 
 For one-shot tiny tasks, consider `digestEnabled: false` /
-`injectAgentsMd: false` / a smaller `maxMapBytes`.
+`injectAgentsMd: false` / a smaller `maxMapBytes`, or keep the default
+`agentsMdBlock: snippet`.
 
 ## Security
 
@@ -399,7 +394,7 @@ They are grouped by what you are trying to do:
 
 | Command | What it does | When to use it |
 |---|---|---|
-| `dshwolf init [dir]` | Create `.dshwolf/` (idempotent); `--agent <profile\|all\|deepseek-harness>` also wires + installs into the harness | Usually unnecessary — the brain initializes itself on first use; `--agent` is the one-command Way 2 setup |
+| `dshwolf init [dir]` | Create `.dshwolf/` (idempotent); `--agent <profile>` only prints the matching `dsh plugin` command and does not edit profiles | Usually unnecessary — the brain initializes itself on first use |
 | `dshwolf scan [dir]` | Rebuild the project index, render `anatomy.md`, inject `AGENTS.md` | After a big change outside the harness (e.g. `git pull`) when you want the map rebuilt now |
 | `dshwolf scan --check [dir]` | Verify the index matches the filesystem (size/mtime + git HEAD) | CI or pre-session verification; exits 1 on drift |
 | `dshwolf status [dir]` | Brain health: config, scan state, ledger, memory/buglog counts | "Is my brain healthy?" |
@@ -409,12 +404,15 @@ They are grouped by what you are trying to do:
 | `dshwolf map [--focus=<terms>] [--budget=N]` | Focused, token-budgeted project overview | Locate important files in a large repo |
 | `dshwolf bench [dir]` | Local zero-model-cost index benchmark (full scan + incremental refresh) | Measure scan/refresh time |
 
-**Harness wiring** (after a Way 2 standalone install)
+**Harness status** (read-only)
 
 | Command | What it does | When to use it |
 |---|---|---|
 | `dshwolf harness status` | List DSH profiles and whether each has `@frankrwu/dsh-openwolf` wired | "Which of my profiles already have the plugin?" |
-| `dshwolf harness add [name]` | Wire the plugin into a profile's `package.json` (dependencies + bundles) **and run `pnpm install`** (default profile `web`; `--no-install` to edit only) | After a Way 2 standalone install, to get the in-session experience in one command (then restart) |
+
+Wire the plugin through DSH itself: `dsh plugin --profile <name> add
+@frankrwu/dsh-openwolf`, or **Plugins → Add plugin** in the DSH GUI.
+`dshwolf harness add` was removed.
 
 **Memory and bugs**
 
@@ -492,6 +490,7 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     maxFiles: 4000            # hard cap on scanned files per workspace
     watch: true               # debounced watcher rescans on file changes
     injectAgentsMd: true      # maintain the AGENTS.md managed block
+    agentsMdBlock: snippet    # snippet (default, short pointer) | map (full code map)
     useGitignore: true        # honor the root .gitignore
     symbols: true             # extract top-level symbols
     symbolBackend: auto       # auto | regex | lezer (CST parsing)
@@ -516,6 +515,17 @@ the listed workspaces; `except` excludes them; `all` activates it everywhere. In
 an out-of-scope workspace `wolf_*` tools return an error, and the session digest,
 read/write interception, watchers and auto-rescan are skipped without creating a
 `.dshwolf/` directory. `enabled: false` turns the plugin off globally.
+
+**The workspace switch is the trust boundary.** An enabled workspace runs the
+full plugin (including `.dshwolf/OPENWOLF.md` and learned memory content); an
+out-of-scope workspace runs nothing — there is no partial injection or silent
+skip. The upstream protected-runtime/ACL gate (always false on win32) is not
+used.
+
+`sessionDigestBudgetTokens`, `rescanIntervalHours`, and `symbolThresholdTokens`
+live only in the plugin settings; `.dshwolf/config.json` keeps per-agent
+`budgets`, `state_budgets`, and `dashboard`. Those three old keys in
+`.dshwolf/config.json` are no longer read.
 
 A later layer can override the whole row by `id`, so deployments keep their
 own defaults.
@@ -546,8 +556,10 @@ own defaults.
 - **Bash governance** covers `bash` and `winbash` (not PowerShell syntax);
   test/build output is advisory by default, and an original cache pointer is
   emitted only after the cache write succeeds.
-- **OPENWOLF.md is injected directly** — there is no protected trust-store
-  gate, so Windows/non-root installs cannot silently receive an empty block.
+- **The workspace switch is the trust boundary** — an enabled workspace runs
+  the full plugin (including `.dshwolf/OPENWOLF.md` and memory content); an
+  out-of-scope workspace runs nothing, with no partial injection or silent
+  skip, and no upstream protected-runtime/ACL gate (always false on win32).
 - **Digest injection depends on the agent lifecycle** — sessions resumed from
   a persisted log skip the digest (history is intact, matching OpenWolf's
   resume behavior).

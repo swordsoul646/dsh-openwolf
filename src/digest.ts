@@ -219,9 +219,12 @@ export async function buildSessionDigest(brain: WolfBrain, budget: number, estim
     tryAdd(`## Project memory (read on demand)\n${indexLines.join('\n')}`)
   }
 
-  // The operating protocol is injected directly from the workspace file. There
-  // is no protected-trust-store gate: Windows/non-root installs must not get an
-  // empty <openwolf-protocol> block when the source file is present.
+  // The operating protocol is injected directly from the workspace file. The
+  // trust boundary is the user's per-workspace enablement in the plugin
+  // settings (workspace-scope.ts): an enabled workspace runs the full plugin,
+  // an out-of-scope workspace runs nothing. No OS-level protected-store/ACL
+  // gate is used — those are unavailable on Windows and would silently disable
+  // injection.
   const protocolState = stateFiles.find((s) => s?.file === 'OPENWOLF.md')
   if (protocolState !== undefined && protocolState !== null) {
     const protocol = parseFrontmatter(protocolState.text).body.trim()

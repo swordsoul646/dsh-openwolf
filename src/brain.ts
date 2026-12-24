@@ -45,18 +45,10 @@ import { contentRootHash } from './query.ts'
 export interface BrainConfig {
   openwolf: {
     context: {
-      /** Cap on the session digest in tokens. */
-      sessionDigestBudgetTokens: number
       /** Per-agent budgets, keyed by agent name; falls back to the default. */
       budgets?: Record<string, number>
       /** Per-state-file token budgets (file name → tokens). */
       state_budgets?: Record<string, number>
-    }
-    anatomy: {
-      /** Scan freshness window before a staleness warning. */
-      rescanIntervalHours: number
-      /** Files above this estimated token count get symbol-level hints. */
-      symbolThresholdTokens: number
     }
     dashboard?: {
       port?: number
@@ -65,16 +57,18 @@ export interface BrainConfig {
   }
 }
 
+/** Default session-digest token budget (the plugin Config schema default). */
+export const DEFAULT_SESSION_DIGEST_BUDGET_TOKENS = 1500
+/** Default freshness window before a scan is considered stale, in hours. */
+export const DEFAULT_RESCAN_INTERVAL_HOURS = 6
+/** Default file token count above which symbols are indexed for hints. */
+export const DEFAULT_SYMBOL_THRESHOLD_TOKENS = 500
+
 /** Defaults, matching the behavioral spec of the reference implementation. */
 export const DEFAULT_CONFIG: BrainConfig = {
   openwolf: {
     context: {
-      sessionDigestBudgetTokens: 1500,
       state_budgets: { 'STATUS.md': 1000, 'cerebrum.md': 2000 },
-    },
-    anatomy: {
-      rescanIntervalHours: 6,
-      symbolThresholdTokens: 500,
     },
   },
 }
@@ -276,6 +270,13 @@ export class WolfBrain {
           await this.writeJSON(join(this.dir, file), data)
         }
       }
+      // Keep the lazily created brain out of git, the way upstream's init
+      // generates a .gitignore. A user-owned .gitignore is never overwritten.
+      try {
+        await stat(join(this.dir, '.gitignore'))
+      } catch {
+        await this.writeText(join(this.dir, '.gitignore'), '# dsh-openwolf local runtime state — keep the brain out of git.\n*\n')
+      }
     })
   }
 
@@ -324,21 +325,18 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
   /**
    * The session-digest budget for an agent name.
    *
-   * Precedence: a per-agent budget in the workspace config, then a
-   * workspace config whose default differs from the built-in default (an
-   * explicit per-workspace override), then the plugin-config fallback from
-   * the settings panel, then the built-in default.
+   * Precedence: a per-agent budget in the workspace config, then the
+   * plugin-config value from the settings panel, then the built-in default.
+   * The old `sessionDigestBudgetTokens` key in `.dshwolf/config.json` is no
+   * longer read — the plugin settings are the single source for that value.
    */
   async digestBudget(agent?: string, fallback?: number): Promise<number> {
     const cfg = await this.readConfig()
     const ctx = cfg.openwolf.context
     const perAgent = agent !== undefined ? ctx.budgets?.[agent] : undefined
     if (typeof perAgent === 'number' && Number.isFinite(perAgent) && perAgent > 0) return perAgent
-    const builtIn = DEFAULT_CONFIG.openwolf.context.sessionDigestBudgetTokens
-    const workspace = ctx.sessionDigestBudgetTokens
-    if (typeof workspace === 'number' && Number.isFinite(workspace) && workspace > 0 && workspace !== builtIn) return workspace
     if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) return fallback
-    return workspace ?? builtIn
+    return DEFAULT_SESSION_DIGEST_BUDGET_TOKENS
   }
 
   /** Token budget for a state file (STATUS.md / cerebrum.md). */

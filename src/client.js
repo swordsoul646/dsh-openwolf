@@ -50,6 +50,7 @@ if (loader !== undefined) {
         { key: 'reinjectionInterval', group: 'session', kind: 'number' },
         // Code map and files.
         { key: 'injectAgentsMd', group: 'map', kind: 'bool' },
+        { key: 'agentsMdBlock', group: 'map', kind: 'enum', options: ['snippet', 'map'] },
         { key: 'agentsMdFile', group: 'map', kind: 'string' },
         { key: 'maxMapBytes', group: 'map', kind: 'number' },
         { key: 'rescanIntervalHours', group: 'map', kind: 'number' },
@@ -103,7 +104,7 @@ if (loader !== undefined) {
         'f.workspaceMode': '工作区范围',
         'f.workspaceMode.hint': '全部工作区生效 / 仅列出的工作区生效 / 排除列出的工作区。',
         'f.workspaces': '工作区列表',
-        'f.workspaces.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。',
+        'f.workspaces.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。在工作区生效即视为信任其 .dshwolf 内容；未生效的工作区里插件完全不工作。',
         'f.workspaces.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
         'f.workspaces.loading': '正在读取工作区列表…',
         'f.digestEnabled': '会话摘要',
@@ -113,8 +114,10 @@ if (loader !== undefined) {
         'f.interceptWrites': '写入拦截（记录改动）',
         'f.compactionSurvival': '压缩后恢复会话状态',
         'f.reinjectionInterval': '规则重申间隔（工具调用数，0 关闭）',
-        'f.injectAgentsMd': '写入 AGENTS.md 地图块',
+        'f.injectAgentsMd': '写入 AGENTS.md 指引块',
         'f.injectAgentsMd.hint': '保存后运行 wolf_refresh（或等下一次扫描）才会写入/刷新 AGENTS.md。',
+        'f.agentsMdBlock': 'AGENTS.md 块内容',
+        'f.agentsMdBlock.hint': 'snippet：上游式短指引，指向 .dshwolf/OPENWOLF.md、cerebrum.md、anatomy.md（推荐）；map：写入完整代码地图。',
         'f.agentsMdFile': '指令文件名',
         'f.maxMapBytes': '地图大小上限（字节）',
         'f.rescanIntervalHours': '摘要过期检查（小时）',
@@ -151,6 +154,8 @@ if (loader !== undefined) {
         'opt.symbolBackend.lezer': 'Lezer',
         'opt.sortBy.path': '按路径',
         'opt.sortBy.size': '按大小',
+        'opt.agentsMdBlock.snippet': '短指引（推荐）',
+        'opt.agentsMdBlock.map': '完整代码地图',
       }
 
       const en = {
@@ -178,7 +183,7 @@ if (loader !== undefined) {
         'f.workspaceMode': 'Workspace scope',
         'f.workspaceMode.hint': 'All workspaces, only the listed workspaces, or all except the listed workspaces.',
         'f.workspaces': 'Workspace list',
-        'f.workspaces.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes.',
+        'f.workspaces.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes. Enabling a workspace trusts its .dshwolf content; an out-of-scope workspace runs nothing.',
         'f.workspaces.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
         'f.workspaces.loading': 'Loading workspaces…',
         'f.digestEnabled': 'Session digest',
@@ -188,8 +193,10 @@ if (loader !== undefined) {
         'f.interceptWrites': 'Write interception (change log)',
         'f.compactionSurvival': 'Restore session state after compaction',
         'f.reinjectionInterval': 'Rule reinjection interval (tool calls, 0 = off)',
-        'f.injectAgentsMd': 'Write the code-map block to AGENTS.md',
+        'f.injectAgentsMd': 'Write the AGENTS.md pointer/map block',
         'f.injectAgentsMd.hint': 'After saving, run wolf_refresh (or wait for the next scan) to write/refresh AGENTS.md.',
+        'f.agentsMdBlock': 'AGENTS.md block content',
+        'f.agentsMdBlock.hint': 'snippet: short upstream-style pointer to .dshwolf/OPENWOLF.md, cerebrum.md and anatomy.md (recommended); map: the full code map.',
         'f.agentsMdFile': 'Instruction file',
         'f.maxMapBytes': 'Map size limit (bytes)',
         'f.rescanIntervalHours': 'Digest staleness check (hours)',
@@ -226,6 +233,8 @@ if (loader !== undefined) {
         'opt.symbolBackend.lezer': 'Lezer',
         'opt.sortBy.path': 'By path',
         'opt.sortBy.size': 'By size',
+        'opt.agentsMdBlock.snippet': 'Short pointer (recommended)',
+        'opt.agentsMdBlock.map': 'Full code map',
       }
 
       const PAGE_CSS = `
@@ -383,6 +392,14 @@ if (loader !== undefined) {
           const resetBtn = overridden && writable ? h('button', { type: 'button', className: 'ow-reset', onClick: () => { void resetField(def.key) } }, t('reset')) : null
           const invalid = notice?.kind === 'invalid' && notice.field === def.key
           const invalidNote = invalid ? h('div', { className: 'ow-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('invalid')) : null
+
+          // The block-content choice only matters while the AGENTS.md block is enabled.
+          if (def.key === 'agentsMdBlock') {
+            const injectOn = Object.prototype.hasOwnProperty.call(edits, 'injectAgentsMd')
+              ? edits.injectAgentsMd === true
+              : values.injectAgentsMd === true
+            if (!injectOn) return null
+          }
 
           if (def.key === 'workspaces') {
             const currentList = Array.isArray(hasEdit ? edits.workspaces : values.workspaces)

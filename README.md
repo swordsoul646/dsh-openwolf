@@ -104,33 +104,22 @@ dshwolf init . && dshwolf scan .     # 初始化 + 索引当前目录
 ```
 
 **要在 harness 里也使能**（会话获得工具、会话摘要、读/写拦截——而不只是
-CLI），把已装的包接进某个 profile——**一条命令同时完成初始化 + 接线 +
-安装依赖**：
+CLI），用 DSH 自己的插件管理把包装进某个 profile：
 
 ```bash
-dshwolf init . --agent deepseek-harness   # 初始化 + 接进默认 profile（web）
-dsh web                                   # 重启 harness（或重启 GUI）
-```
-
-也可以指定某个 profile 或全部：
-
-```bash
-dshwolf init . --agent headless           # 接进 'headless' profile
-dshwolf init . --agent all                # 接进所有 profile
-dshwolf harness status                    # 看看哪些 profile 已接线
-dshwolf harness add web                   # 显式接线 + 安装到某个 profile
+dsh plugin --profile web add @frankrwu/dsh-openwolf   # DSH 官方入口；GUI 里用 Plugins → Add plugin 也行
+dsh web                                               # 重启 harness（或重启 GUI）
+dshwolf harness status                                # 只读查询：哪些 profile 已接线
 ```
 
 > **为什么需要这一步。** CLI 和 harness 插件是同一个 `.dshwolf/` 大脑的两个
 > 前端——CLI 初始化的内容（地图、STATUS、memory、buglog、账本）正是 harness
 > 读取的内容。但全局 `npm install` 对 harness **不可见**：harness 只解析你
 > profile `dependencies` 里声明的包（已实测：profile `node_modules` 解析不到
-> 全局副本）。`dshwolf init --agent`（与 `harness add`）替你注册依赖 + bundle
-> 行**并自动运行 `pnpm install`**——对应 OpenWolf `openwolf init --agent
-> claude` 的一步到位（只想改 package.json 时用 `--no-install`，如 CI）。两个
-> 前端并存——CLI 给人和 cron 用、插件给会话用，共享同一个大脑。DSH 本身就是
-> agent 平台，所以"接线"= profile 里注册一行，而不是 OpenWolf 的 hook 文件
-> 安装。
+> 全局副本）。`dshwolf` 不再直接改 profile：`harness add` 已移除，
+> `init --agent` 只提示对应的 `dsh plugin` 命令。两个前端并存——CLI 给人和
+> cron 用、插件给会话用，共享同一个大脑。DSH 本身就是 agent 平台，所以
+> "接线"由 DSH 自己的插件管理负责，而不是 OpenWolf 的 hook 文件安装。
 
 从 git URL 或本地 checkout 安装需要额外的构建授权——见
 [从源码安装](docs/INSTALL-FROM-SOURCE.md)。
@@ -162,7 +151,8 @@ dshwolf harness add web                   # 显式接线 + 安装到某个 profi
 | `token-ledger.json` | 实测 token 用量，按会话与 agent 统计 |
 | `hooks/` | 会话状态、扫描状态（git HEAD 钉住）、压缩前快照 |
 | `hooks/sessions/` | 每个会话独立的状态文件（范围读、重复读、预算告警） |
-| `config.json` | 配置，包括会话摘要预算 |
+| `config.json` | 工作区级配置：按 agent 的摘要预算、状态文件预算、dashboard 端口 |
+| `.gitignore` | 让 `.dshwolf/` 保持未跟踪（已存在的用户 `.gitignore` 不覆盖） |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
 | `archive/` | `memory archive` 归档的旧记忆行 |
@@ -184,7 +174,8 @@ dshwolf harness add web                   # 显式接线 + 安装到某个 profi
 重扫：
 
 - **首次接触**：第一次调用 `wolf_*` 工具（或第一个带 `injectAgentsMd` 的
-  会话）即创建 `.dshwolf/`、扫描一次工作区、把地图注入 `AGENTS.md`。不需要
+  会话）即创建 `.dshwolf/`（含 `.gitignore`）、扫描一次工作区、按
+  `agentsMdBlock` 把短指引（默认 `snippet`）或完整地图写入 `AGENTS.md`。不需要
   单独执行 init。
 - **自动刷新**：防抖 watcher 在文件变更时重扫；`write`/`edit` 结果立即
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
@@ -234,9 +225,11 @@ agent 不会重做已完成的工作
 插件从 harness token meter 读取真实用量写入账本
 ```
 
-代码地图通过 harness 内置的 `agent-instructions` 插件预载：插件在工作区
-`AGENTS.md` 内维护一个标记围栏块（你自己的内容从不被改动，相同内容绝不重写），
-所以每个会话开始时地图已经在上下文里。
+代码地图通过两条路进入上下文：默认情况下插件在工作区 `AGENTS.md` 内维护一个
+**短指引块**（`snippet`，指向 `.dshwolf/OPENWOLF.md` / `cerebrum.md` /
+`anatomy.md`，你自己的内容从不被改动，相同内容绝不重写），完整地图留在
+`.dshwolf/anatomy.md` 与 `wolf_map` 工具里；把 `agentsMdBlock` 改成 `map` 则可
+像旧版一样把完整代码地图写进 `AGENTS.md` 受管块。
 
 ## 上下文管理
 
@@ -307,12 +300,12 @@ provider 上报合计）：
 | 组件 | 频次 | 大小 |
 | --- | --- | --- |
 | 会话摘要（+维护提醒） | 会话开始 | ≤ 1,500 tokens（可配） |
-| `AGENTS.md` 地图块（`injectAgentsMd` 开启时） | 会话基线 | ≤ `maxMapBytes`（16 KiB ≈ 4k tokens） |
+| `AGENTS.md` 块（`injectAgentsMd` 开启时） | 会话基线 | 默认 `snippet`（几十 tokens）；`map` 模式 ≤ `maxMapBytes`（16 KiB ≈ 4k tokens） |
 | 10 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
 | 2 条技能目录条目 | 会话基线 | ≈ 100 tokens |
 
 一次性小任务可考虑 `digestEnabled: false` / `injectAgentsMd: false` /
-调小 `maxMapBytes`。
+调小 `maxMapBytes`，或保持默认的 `agentsMdBlock: snippet`。
 
 ## 安全
 
@@ -354,7 +347,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
-| `dshwolf init [dir]` | 创建 `.dshwolf/`（幂等）；`--agent <profile\|all\|deepseek-harness>` 同时接线 + 安装进 harness | 通常不需要——大脑首次使用时自动初始化；`--agent` 是方式 2 的一条命令初始化 |
+| `dshwolf init [dir]` | 创建 `.dshwolf/`（幂等）；`--agent <profile>` 只提示对应的 `dsh plugin` 命令，不改 profile | 通常不需要——大脑首次使用时自动初始化 |
 | `dshwolf scan [dir]` | 重建项目索引、渲染 `anatomy.md`、注入 `AGENTS.md` | 在 harness 之外做了大改动（如 `git pull`）想立刻重建地图 |
 | `dshwolf scan --check [dir]` | 校验索引与文件系统一致（size/mtime + git HEAD） | CI 或会话前校验；漂移退出码 1 |
 | `dshwolf status [dir]` | 大脑健康：配置、扫描状态、账本、memory/buglog 计数 | "我的大脑健康吗？" |
@@ -365,12 +358,14 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | `dshwolf bench [dir]` | 本地零模型成本索引基准（全量扫描 + 增量刷新） | 测量扫描/刷新耗时 |
 | `dshwolf import-openwolf [dir]` | 把已有 OpenWolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 OpenWolf 大脑的项目迁移到 dsh-openwolf |
 
-**harness 接线**（方式 2 独立安装后）
+**harness 状态**（只读）
 
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
 | `dshwolf harness status` | 列出 DSH profiles，标出哪些已接 `@frankrwu/dsh-openwolf` | "我哪些 profile 已经装了插件？" |
-| `dshwolf harness add [name]` | 把插件写进某 profile 的 `package.json`（dependencies + bundles）**并自动运行 `pnpm install`**（默认 profile `web`；`--no-install` 只改文件） | 方式 2 独立安装后，一条命令获得会话内体验（然后重启） |
+
+接线请用 DSH 自己的入口：`dsh plugin --profile <name> add @frankrwu/dsh-openwolf`，
+或在 DSH GUI 里 **Plugins → Add plugin**。`dshwolf harness add` 已移除。
 
 **记忆与 bug**
 
@@ -444,6 +439,7 @@ cron 用的。
     maxFiles: 4000            # 每个工作区扫描文件数上限
     watch: true               # 防抖 watcher，文件变更自动重扫
     injectAgentsMd: true      # 维护 AGENTS.md 受管块
+    agentsMdBlock: snippet    # snippet（默认，短指引）| map（完整代码地图）
     useGitignore: true        # 遵循根目录 .gitignore
     symbols: true             # 提取顶层符号
     symbolBackend: auto       # auto | regex | lezer（CST 解析）
@@ -468,6 +464,14 @@ cron 用的。
 会直接报错，会话摘要、读写拦截、watcher 与自动重扫都会跳过，也不会在该工作区创建
 `.dshwolf/`。`enabled: false` 则全局关闭。
 
+**工作区生效开关就是信任边界。** 生效的工作区里插件完整注入并工作（包括
+`.dshwolf/OPENWOLF.md` 与记忆学习到的内容）；未生效的工作区整体停用，不做“部分
+注入”或静默跳过。因此不使用上游在 win32 上恒为 false 的受保护 runtime/ACL 门控。
+
+`sessionDigestBudgetTokens`、`rescanIntervalHours`、`symbolThresholdTokens` 只在
+插件设置里维护；`.dshwolf/config.json` 保留按 agent 的 `budgets`、`state_budgets`
+与 `dashboard` 配置，旧配置中的这三个键不再生效。
+
 后层可按 `id` 整体覆盖该行，部署方保留自己的默认值。
 
 ## 限制
@@ -490,8 +494,9 @@ cron 用的。
   SQLite unicode61 对中文整段分词不理想，无命中时同样回退子串匹配。
 - **Bash 治理** 覆盖 `bash` 与 `winbash`（不处理 `pwsh` 语法）；测试/构建输出默认
   只建议不替换，原文只在缓存写入成功后给出指针。
-- **OPENWOLF.md 直接注入** —— 不设受保护信任区（protected trust store）门控；
-  在 Windows/普通权限下也不会静默变成空块。
+- **工作区生效开关就是信任边界** —— 生效的工作区完整注入并工作（含
+  `.dshwolf/OPENWOLF.md` 与记忆内容）；未生效的工作区整体停用，不做“部分注入”
+  或静默跳过；也不使用上游在 win32 上恒为 false 的受保护 runtime/ACL 门控。
 - **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话跳过摘要（历史
   完整，与原版 resume 行为一致）。
 - 发现问题？[提交 issue](https://github.com/swordsoul646/dsh-openwolf/issues)。

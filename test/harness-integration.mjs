@@ -58,12 +58,12 @@ ok(typeof fileValue?.preview === 'string' && fileValue.preview.includes('export 
 const escapeResult = await call('wolf_file', { path: '../evil.ts' })
 ok(escapeResult.isError !== true && escapeResult.value?.exists === false, 'wolf_file rejects parent traversal')
 
-// 4. wolf_refresh rescans and injects AGENTS.md.
+// 4. wolf_refresh rescans and injects the default AGENTS.md pointer snippet.
 const refreshResult = await call('wolf_refresh', {})
 ok(refreshResult.isError !== true && refreshResult.value?.totalFiles === 2, 'wolf_refresh stats')
 const agents = await readFile(join(fixture, 'AGENTS.md'), 'utf8')
 ok(agents.includes('<!-- dsh-openwolf:start -->'), 'AGENTS.md contains the managed block')
-ok(agents.includes('# Code Map'), 'AGENTS.md contains the code map')
+ok(agents.includes('.dshwolf/anatomy.md'), 'AGENTS.md snippet points at anatomy.md')
 
 // 5. Cancel is honored (abort before dispatch).
 try {

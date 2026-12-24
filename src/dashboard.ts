@@ -13,7 +13,10 @@ import { timingSafeEqual } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { WolfBrain, estimateTokens, type Ledger } from './brain.ts'
+import {
+  WolfBrain, estimateTokens, type Ledger,
+  DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
+} from './brain.ts'
 import { scanCodebase, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from './scanner.ts'
 import { currentGitHead, anatomyStaleReason, extractSection, parseFrontmatter } from './digest.ts'
 import type { CodeMap, ScanOptions } from './types.ts'
@@ -429,7 +432,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
           brain.readLedger(),
           summarizeSessionState(brain),
         ])
-        const rescanHours = config.openwolf.anatomy.rescanIntervalHours
+        const rescanHours = DEFAULT_RESCAN_INTERVAL_HOURS
         const staleReason = await anatomyStaleReason(brain, rescanHours)
         const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
         const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
@@ -438,7 +441,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
         const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
         const statusBudget =
           config.openwolf.context.state_budgets?.['STATUS.md'] ??
-          config.openwolf.context.sessionDigestBudgetTokens
+          DEFAULT_SESSION_DIGEST_BUDGET_TOKENS
         const handoff = statusHandoffSummary(statusMarkdown, statusBudget)
         const lastScanned = state.last_scanned ?? null
         const scannedMs = lastScanned !== null ? new Date(lastScanned).getTime() : Number.NaN
@@ -468,7 +471,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
             partial: state.partial === true,
           },
           budgets: {
-            digestTokens: config.openwolf.context.sessionDigestBudgetTokens,
+            digestTokens: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
             rescanIntervalHours: rescanHours,
             perAgent: config.openwolf.context.budgets ?? {},
             state: {
@@ -493,10 +496,9 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
       }
       if (pathname === '/api/status') {
         const state = await brain.readScanState()
-        const config = await brain.readConfig()
         const head = await currentGitHead(brain.root)
         const statusMarkdown = await brain.readStatus()
-        const stale = await anatomyStaleReason(brain, config.openwolf.anatomy.rescanIntervalHours)
+        const stale = await anatomyStaleReason(brain, DEFAULT_RESCAN_INTERVAL_HOURS)
         return respond(200, {
           root: brain.root,
           lastScanned: state.last_scanned ?? null,
@@ -505,7 +507,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
           gitHead: state.git_head ?? null,
           gitHeadMoved: state.git_head !== undefined && head !== null && state.git_head !== head,
           staleReason: stale,
-          digestBudget: config.openwolf.context.sessionDigestBudgetTokens,
+          digestBudget: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
           statusMarkdown,
         })
       }
