@@ -100,8 +100,8 @@ test('dshwolf init --agent deepseek-harness initializes brain AND wires the defa
     assert.match(out, /brain initialized/)
     assert.match(out, /wired into profile 'web'/)
     const doc = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['dsh-openwolf'], 'dependency added to web profile')
-    assert.ok(doc.dsh.profile.bundles.includes('dsh-openwolf'), 'bundle registered')
+    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'], 'dependency added to web profile')
+    assert.ok(doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf'), 'bundle registered')
     // Aliases map to the same default profile.
     for (const alias of ['dsh', 'harness']) {
       out = ''
@@ -132,16 +132,16 @@ test('dshwolf init --agent <profile> wires that profile; --agent all wires every
     assert.equal(await main(['init', dir, '--agent', 'headless', '--no-install'], io), 0)
     assert.match(out, /wired into profile 'headless'/)
     const doc = JSON.parse(await readFile(join(profiles, 'headless/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['dsh-openwolf'])
+    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'])
     const webDoc = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.equal(webDoc.dependencies['dsh-openwolf'], undefined, 'web untouched by headless-only init')
+    assert.equal(webDoc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'web untouched by headless-only init')
     // --agent all wires every profile.
     out = ''
     assert.equal(await main(['init', dir, '--agent', 'all', '--no-install'], io), 0)
     assert.match(out, /wired into profile 'web'/)
     assert.match(out, /wired into profile 'headless'/)
     const webDoc2 = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.ok(webDoc2.dependencies['dsh-openwolf'], 'web wired by --agent all')
+    assert.ok(webDoc2.dependencies['@frankrwu/dsh-openwolf'], 'web wired by --agent all')
   } finally {
     if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
     else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
@@ -223,7 +223,7 @@ test('--help / -h / bare invocation print grouped usage and exit 0', async () =>
 test('--version prints the package version and exits 0', async () => {
   out = ''
   assert.equal(await main(['--version'], io), 0)
-  assert.match(out, /dshwolf \d+\.\d+\.\d+ \(dsh-openwolf\)/)
+  assert.match(out, /dshwolf \d+\.\d+\.\d+ \(@frankrwu\/dsh-openwolf\)/)
 })
 
 test('subcommand help: cron/daemon/bug/harness --help and bare invocation', async () => {
@@ -445,8 +445,8 @@ test('dshwolf harness status lists profiles and wiring', async () => {
   await mkdir(join(profiles, 'headless'), { recursive: true })
   await writeFile(join(profiles, 'web/package.json'), JSON.stringify({
     name: 'dsh-profile-web', private: true,
-    dependencies: { 'dsh-openwolf': '0.8.5' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'dsh-openwolf'] } },
+    dependencies: { '@frankrwu/dsh-openwolf': '0.8.5' },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@frankrwu/dsh-openwolf'] } },
   }))
   await writeFile(join(profiles, 'headless/package.json'), JSON.stringify({
     name: 'dsh-profile-headless', private: true,
@@ -481,17 +481,17 @@ test('dshwolf harness add wires the plugin into a profile', async () => {
     // --no-install keeps the test hermetic (no pnpm run, no network).
     out = ''
     assert.equal(await main(['harness', 'add', 'cli', '--no-install'], io), 0)
-    assert.match(out, /✓ dsh-openwolf@/)
+    assert.match(out, /✓ @frankrwu\/dsh-openwolf@/)
     assert.match(out, /run pnpm install/)
     const doc = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
-    assert.ok(doc.dependencies['dsh-openwolf'], 'dependency added')
-    assert.ok(doc.dsh.profile.bundles.includes('dsh-openwolf'), 'bundle registered')
-    assert.ok(!doc.dsh.profile.bundles.includes('dsh-openwolf') === false, 'no duplicate bundle')
+    assert.ok(doc.dependencies['@frankrwu/dsh-openwolf'], 'dependency added')
+    assert.ok(doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf'), 'bundle registered')
+    assert.ok(!doc.dsh.profile.bundles.includes('@frankrwu/dsh-openwolf') === false, 'no duplicate bundle')
     // Idempotent: a second add does not duplicate the bundle entry.
     out = ''
     assert.equal(await main(['harness', 'add', 'cli', '--no-install'], io), 0)
     const doc2 = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
-    assert.equal(doc2.dsh.profile.bundles.filter((b) => b === 'dsh-openwolf').length, 1)
+    assert.equal(doc2.dsh.profile.bundles.filter((b) => b === '@frankrwu/dsh-openwolf').length, 1)
   } finally {
     if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
     else process.env.DSH_WOLF_PROFILES_DIR = oldEnv

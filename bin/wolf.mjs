@@ -22,6 +22,11 @@ import { homedir, hostname } from 'node:os'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 
+/** Identity of this package, read once from its own manifest. */
+const OWN_MANIFEST = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const PACKAGE_NAME = OWN_MANIFEST.name
+const PACKAGE_VERSION = OWN_MANIFEST.version
+
 /** CLI-default scan options (mirror the plugin defaults). */
 function scanOptions() {
   return {
@@ -123,8 +128,8 @@ const USAGE = `usage: dshwolf <command> [args]
     dshwolf restore [dir] [tag]   restore .dshwolf from a backup (newest by default)
 
   Harness wiring (standalone installs)
-    dshwolf harness status        list DSH profiles and whether dsh-openwolf is wired
-    dshwolf harness add [name]    wire + pnpm-install dsh-openwolf into a profile
+    dshwolf harness status        list DSH profiles and whether ${PACKAGE_NAME} is wired
+    dshwolf harness add [name]    wire + pnpm-install ${PACKAGE_NAME} into a profile
                                   (default: web; --no-install to only edit package.json)
 
 Options:
@@ -191,8 +196,8 @@ const HELP_BUG = `usage: dshwolf bug search <term>
 
 const HELP_HARNESS = `usage: dshwolf harness <status|add> [name]
 
-  dshwolf harness status           list DSH profiles and whether dsh-openwolf is wired
-  dshwolf harness add [name]       wire dsh-openwolf into a profile's package.json
+  dshwolf harness status           list DSH profiles and whether ${PACKAGE_NAME} is wired
+  dshwolf harness add [name]       wire ${PACKAGE_NAME} into a profile's package.json
                                    (default profile: web) and run pnpm install —
                                    then restart the harness. Use --no-install to
                                    only edit package.json (e.g. for CI).`
@@ -488,7 +493,7 @@ function profilesDirOf() {
 }
 
 /**
- * Wire dsh-openwolf into one profile: add the dependency + bundle row to its
+ * Wire this package into one profile: add the dependency + bundle row to its
  * package.json, and (unless `noInstall`) run pnpm install there. Returns the
  * process exit code. Shared by `dshwolf harness add` and
  * `dshwolf init --agent <profile>`.
@@ -499,18 +504,16 @@ async function wireIntoProfile(profilesDir, profileName, io, { noInstall = false
     io.err(`no profile '${profileName}' at ${pkgPath}`)
     return 1
   }
-  // Pin the version this CLI ships with (same package, so it matches).
-  const ownVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version
   const doc = JSON.parse(await readFile(pkgPath, 'utf8'))
   doc.dependencies = doc.dependencies ?? {}
-  doc.dependencies['dsh-openwolf'] = ownVersion
+  doc.dependencies[PACKAGE_NAME] = PACKAGE_VERSION
   doc.dsh = doc.dsh ?? { profile: { bundles: [] } }
   doc.dsh.profile = doc.dsh.profile ?? { bundles: [] }
-  if (!doc.dsh.profile.bundles.includes('dsh-openwolf')) doc.dsh.profile.bundles.push('dsh-openwolf')
+  if (!doc.dsh.profile.bundles.includes(PACKAGE_NAME)) doc.dsh.profile.bundles.push(PACKAGE_NAME)
   await writeFile(pkgPath, JSON.stringify(doc, null, 2) + '\n', 'utf8')
   const profileDir = join(profilesDir, profileName)
   if (noInstall) {
-    io.out(`✓ dsh-openwolf@${ownVersion} wired into profile '${profileName}' (run pnpm install in ${profileDir} to finish)`)
+    io.out(`✓ ${PACKAGE_NAME}@${PACKAGE_VERSION} wired into profile '${profileName}' (run pnpm install in ${profileDir} to finish)`)
     return 0
   }
   // One-command wiring: install the dependency inside the profile too.
@@ -532,7 +535,7 @@ async function wireIntoProfile(profilesDir, profileName, io, { noInstall = false
     io.err(`✗ pnpm install failed (run it manually: cd ${profileDir} && pnpm install)`)
     return 1
   }
-  io.out(`✓ dsh-openwolf@${ownVersion} installed into profile '${profileName}'. Restart the harness (dsh web) to activate it.`)
+  io.out(`✓ ${PACKAGE_NAME}@${PACKAGE_VERSION} installed into profile '${profileName}'. Restart the harness (dsh web) to activate it.`)
   return 0
 }
 
@@ -546,8 +549,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     return 0
   }
   if (cmd === '-v' || cmd === '--version') {
-    const ownVersion = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version
-    io.out(`dshwolf ${ownVersion} (dsh-openwolf)`)
+    io.out(`dshwolf ${PACKAGE_VERSION} (${PACKAGE_NAME})`)
     return 0
   }
 
@@ -1360,11 +1362,11 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
             const doc = JSON.parse(await readFile(pkgPath, 'utf8'))
             const deps = doc.dependencies ?? {}
             const bundles = doc.dsh?.profile?.bundles ?? []
-            wired = deps['dsh-openwolf'] !== undefined && bundles.includes('dsh-openwolf')
+            wired = deps[PACKAGE_NAME] !== undefined && bundles.includes(PACKAGE_NAME)
           } catch {
             wired = false
           }
-          io.out(`${wired ? '✔' : '·'} ${name}${wired ? '' : '  (dsh-openwolf not wired)'}`)
+          io.out(`${wired ? '✔' : '·'} ${name}${wired ? '' : `  (${PACKAGE_NAME} not wired)`}`)
         }
         return 0
       }

@@ -19,4 +19,4 @@
 # not affect the hot-mount path.
 - insert:
     - id: openwolf
-      name: dsh-openwolf
+      name: "@frankrwu/dsh-openwolf"

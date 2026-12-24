@@ -1,6 +1,6 @@
 {
-    "name": "dsh-openwolf",
-    "version": "0.10.2",
+    "name": "@frankrwu/dsh-openwolf",
+    "version": "0.11.0",
     "description": "A compact code-map 'second brain' for DeepSeek Harness: pre-indexed project maps, per-file digests, session digests, read/write interception, and AGENTS.md injection so the agent stops re-reading whole files.",
     "type": "module",
     "main": "lib/index.js",
@@ -43,14 +43,18 @@
         "agenda"
     ],
     "license": "MIT",
+    "publishConfig": {
+        "access": "public",
+        "registry": "https://registry.npmjs.org/"
+    },
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/hawk2048/dsh-openwolf.git"
+        "url": "git+https://github.com/swordsoul646/dsh-openwolf.git"
     },
     "bugs": {
-        "url": "https://github.com/hawk2048/dsh-openwolf/issues"
+        "url": "https://github.com/swordsoul646/dsh-openwolf/issues"
     },
-    "homepage": "https://github.com/hawk2048/dsh-openwolf#readme",
+    "homepage": "https://github.com/swordsoul646/dsh-openwolf#readme",
     "dependencies": {
         "@deepseek-ai/schemastery": "^3.18.1",
         "chokidar": "^4.0.3"

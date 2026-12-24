@@ -5,7 +5,7 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
-## [Unreleased]
+## [0.11.0] — 2026-12-24
 
 ### Added
 
@@ -55,6 +55,14 @@ promoted to `latest` when verified. Version history follows
   `wolf_refresh` nor creates brain files.
 
 ### Changed (host contract)
+
+- **Published as `@frankrwu/dsh-openwolf`.** The fork's npm name moved from the
+  unscoped `dsh-openwolf` to the `@frankrwu` scope, so `cordis.patch.yml`'s
+  bundle row and the CLI's profile wiring (`harness add/status`,
+  `init --agent`) now use the scoped name, while `repository`, `bugs`, and
+  `homepage` point at `swordsoul646/dsh-openwolf`. Profiles still wired to the
+  old unscoped name must re-run `dshwolf harness add <profile>` (or update
+  `dependencies` and `dsh.profile.bundles` in `package.json`) before restarting.
 
 - **`engines.dsh` is now `^0.4.0-alpha.1`.** The previous
   `>=0.1.0-rc.6 <0.3.0` range stopped matching DSH 0.3.0 and later, so the host
@@ -506,6 +514,7 @@ Initial release.
   agent's session `cwd`; cache per workspace root.
 - Bilingual README (EN + zh).
 
+[0.11.0]: https://github.com/swordsoul646/dsh-openwolf/releases/tag/v0.11.0
 [0.9.1]: https://github.com/hawk2048/dsh-openwolf/releases/tag/v0.9.1
 [0.9.0]: https://github.com/hawk2048/dsh-openwolf/releases/tag/v0.9.0
 [0.8.13]: https://github.com/hawk2048/dsh-openwolf/releases/tag/v0.8.13

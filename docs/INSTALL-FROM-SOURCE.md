@@ -24,7 +24,7 @@ installs work.
 ## From a git URL
 
 ```sh
-dsh plugin --profile <name> add github:hawk2048/dsh-openwolf
+dsh plugin --profile <name> add github:swordsoul646/dsh-openwolf
 ```
 
 A git install pulls **source, not build output**, so the first `add` fails
@@ -33,7 +33,7 @@ until you authorize the package's build in the profile's
 
 ```yaml
 allowBuilds:
-  dsh-openwolf: true
+  "@frankrwu/dsh-openwolf": true
 ```
 
 Then re-run `add`. Installing from npm or a tarball never needs this entry.

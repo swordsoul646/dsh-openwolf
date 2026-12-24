@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-openwolf"><img src="https://img.shields.io/npm/v/dsh-openwolf?color=cb3837&label=npm" alt="npm version" /></a>
-  <a href="https://www.npmjs.com/package/dsh-openwolf"><img src="https://img.shields.io/npm/dm/dsh-openwolf?color=2ea44f&label=downloads" alt="npm downloads" /></a>
-  <a href="https://github.com/hawk2048/dsh-openwolf/stargazers"><img src="https://img.shields.io/github/stars/hawk2048/dsh-openwolf?color=444&label=stars" alt="GitHub stars" /></a>
+  <a href="https://www.npmjs.com/package/@frankrwu/dsh-openwolf"><img src="https://img.shields.io/npm/v/@frankrwu/dsh-openwolf?color=cb3837&label=npm" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/@frankrwu/dsh-openwolf"><img src="https://img.shields.io/npm/dm/@frankrwu/dsh-openwolf?color=2ea44f&label=downloads" alt="npm downloads" /></a>
+  <a href="https://github.com/swordsoul646/dsh-openwolf/stargazers"><img src="https://img.shields.io/github/stars/swordsoul646/dsh-openwolf?color=444&label=stars" alt="GitHub stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20.19-2ea44f" alt="Node.js" /></a>
 </p>
@@ -80,7 +80,7 @@ Two ways to install — pick one. Both end with the same full experience.
 experience (session digest, read/write interception, tools, skills):
 
 ```bash
-dsh plugin --profile web add dsh-openwolf    # install into your profile
+dsh plugin --profile web add @frankrwu/dsh-openwolf    # install into your profile
 dsh web                                      # restart (or restart the GUI)
 ```
 
@@ -91,9 +91,9 @@ then on, and works underneath — use the harness exactly as you always have.
 **No terminal? Ask the harness.** Copy this into any session (Web GUI or
 headless) — the agent installs the plugin and restarts for you:
 
-> Install the dsh-openwolf plugin into my current profile, then restart the harness so it takes effect.
+> Install the @frankrwu/dsh-openwolf plugin into my current profile, then restart the harness so it takes effect.
 
-The agent runs `dsh plugin --profile web add dsh-openwolf`, restarts, and
+The agent runs `dsh plugin --profile web add @frankrwu/dsh-openwolf`, restarts, and
 confirms when it's live. (Or say the same thing in your own words — the
 agent understands intent, not exact phrasing.)
 
@@ -104,7 +104,7 @@ The package is also a plain npm package: install it anywhere and the
 cron / backups):
 
 ```bash
-npm install -g dsh-openwolf    # or: npm install --save-dev dsh-openwolf in a project
+npm install -g @frankrwu/dsh-openwolf    # or: npm install --save-dev @frankrwu/dsh-openwolf in a project
 dshwolf init . && dshwolf scan .  # initialize + index the current directory
 ```
 
@@ -403,7 +403,7 @@ They are grouped by what you are trying to do:
 
 | Command | What it does | When to use it |
 |---|---|---|
-| `dshwolf harness status` | List DSH profiles and whether each has `dsh-openwolf` wired | "Which of my profiles already have the plugin?" |
+| `dshwolf harness status` | List DSH profiles and whether each has `@frankrwu/dsh-openwolf` wired | "Which of my profiles already have the plugin?" |
 | `dshwolf harness add [name]` | Wire the plugin into a profile's `package.json` (dependencies + bundles) **and run `pnpm install`** (default profile `web`; `--no-install` to edit only) | After a Way 2 standalone install, to get the in-session experience in one command (then restart) |
 
 **Memory and bugs**
@@ -527,7 +527,7 @@ own defaults.
 - **Digest injection depends on the agent lifecycle** — sessions resumed from
   a persisted log skip the digest (history is intact, matching OpenWolf's
   resume behavior).
-- Found something broken? [File an issue](https://github.com/hawk2048/dsh-openwolf/issues).
+- Found something broken? [File an issue](https://github.com/swordsoul646/dsh-openwolf/issues).
 
 ## Development
 

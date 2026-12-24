@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/dsh-openwolf"><img src="https://img.shields.io/npm/v/dsh-openwolf?color=cb3837&label=npm" alt="npm version" /></a>
-  <a href="https://www.npmjs.com/package/dsh-openwolf"><img src="https://img.shields.io/npm/dm/dsh-openwolf?color=2ea44f&label=downloads" alt="npm downloads" /></a>
-  <a href="https://github.com/hawk2048/dsh-openwolf/stargazers"><img src="https://img.shields.io/github/stars/hawk2048/dsh-openwolf?color=444&label=stars" alt="GitHub stars" /></a>
+  <a href="https://www.npmjs.com/package/@frankrwu/dsh-openwolf"><img src="https://img.shields.io/npm/v/@frankrwu/dsh-openwolf?color=cb3837&label=npm" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/@frankrwu/dsh-openwolf"><img src="https://img.shields.io/npm/dm/@frankrwu/dsh-openwolf?color=2ea44f&label=downloads" alt="npm downloads" /></a>
+  <a href="https://github.com/swordsoul646/dsh-openwolf/stargazers"><img src="https://img.shields.io/github/stars/swordsoul646/dsh-openwolf?color=444&label=stars" alt="GitHub stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20.19-2ea44f" alt="Node.js" /></a>
 </p>
@@ -70,7 +70,7 @@ dsh-openwolf 给 harness 一个修复这一切的第二大脑——灵感来自
 工具、技能）：
 
 ```bash
-dsh plugin --profile web add dsh-openwolf    # 装进你的 profile
+dsh plugin --profile web add @frankrwu/dsh-openwolf    # 装进你的 profile
 dsh web                                      # 重启（或重启 GUI）
 ```
 
@@ -80,9 +80,9 @@ dsh web                                      # 重启（或重启 GUI）
 **不想敲命令？让 agent 帮你装。** 把下面这句复制进任意会话（Web GUI 或
 headless 都行），agent 会替你安装并重启：
 
-> 帮我把 dsh-openwolf 装进当前 profile，然后重启让它生效。
+> 帮我把 @frankrwu/dsh-openwolf 装进当前 profile，然后重启让它生效。
 
-agent 会执行 `dsh plugin --profile web add dsh-openwolf`、重启，然后确认
+agent 会执行 `dsh plugin --profile web add @frankrwu/dsh-openwolf`、重启，然后确认
 装好了。（用自己的话表达也可以——agent 理解意图，不挑措辞。）
 
 ### 方式 2 —— 独立安装 CLI，再接进 harness
@@ -91,7 +91,7 @@ agent 会执行 `dsh plugin --profile web add dsh-openwolf`、重启，然后确
 scan / status / report / dashboard / cron / backups）：
 
 ```bash
-npm install -g dsh-openwolf    # 或项目内：npm install --save-dev dsh-openwolf
+npm install -g @frankrwu/dsh-openwolf    # 或项目内：npm install --save-dev @frankrwu/dsh-openwolf
 dshwolf init . && dshwolf scan .     # 初始化 + 索引当前目录
 ```
 
@@ -361,7 +361,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
-| `dshwolf harness status` | 列出 DSH profiles，标出哪些已接 dsh-openwolf | "我哪些 profile 已经装了插件？" |
+| `dshwolf harness status` | 列出 DSH profiles，标出哪些已接 `@frankrwu/dsh-openwolf` | "我哪些 profile 已经装了插件？" |
 | `dshwolf harness add [name]` | 把插件写进某 profile 的 `package.json`（dependencies + bundles）**并自动运行 `pnpm install`**（默认 profile `web`；`--no-install` 只改文件） | 方式 2 独立安装后，一条命令获得会话内体验（然后重启） |
 
 **记忆与 bug**
@@ -476,7 +476,7 @@ cron 用的。
   在 Windows/普通权限下也不会静默变成空块。
 - **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话跳过摘要（历史
   完整，与原版 resume 行为一致）。
-- 发现问题？[提交 issue](https://github.com/hawk2048/dsh-openwolf/issues)。
+- 发现问题？[提交 issue](https://github.com/swordsoul646/dsh-openwolf/issues)。
 
 ## 开发
 
