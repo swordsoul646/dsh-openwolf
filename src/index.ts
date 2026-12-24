@@ -44,6 +44,7 @@ import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
 import type { CodeMap, FileEntry, ScanOptions, SymbolBackend } from './types.ts'
+import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 
 /** Plugin display name used in diagnostics. */
 export const name = 'dsh-openwolf'
@@ -113,41 +114,78 @@ export interface Config {
   skillsEnabled: boolean
   /** Auto-rescan cached roots every N minutes (0 = off). */
   autoRescanMinutes: number
+  /** Master switch; false disables dsh-openwolf in every workspace. */
+  enabled: boolean
+  /** `all` = every workspace, `only` = listed workspaces, `except` = all but listed. */
+  workspaceMode: WorkspaceMode
+  /** Workspace root paths for `only` / `except` (`~` and surrounding quotes accepted). */
+  workspaces: string[]
 }
 
-/** Config schema — validated at load; defaults fill omitted fields. */
-export const Config: Schema<Config> = Schema.object({
-  maxMapBytes: Schema.number().min(512).max(1 << 20).default(16384),
-  maxFileBytes: Schema.number().min(1024).max(1 << 24).default(65536),
-  maxFiles: Schema.number().min(1).max(100000).default(4000),
-  watch: Schema.boolean().default(true),
-  injectAgentsMd: Schema.boolean().default(true),
-  agentsMdFile: Schema.string().default('AGENTS.md'),
-  useGitignore: Schema.boolean().default(true),
-  ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]),
-  hidden: Schema.boolean().default(false),
-  symbols: Schema.boolean().default(true),
-  symbolBackend: Schema.union(['auto', 'regex', 'lezer']).default('auto'),
-  debounceMs: Schema.number().min(0).max(60000).default(1000),
-  sortBy: Schema.union(['path', 'size']).default('path'),
-  brainEnabled: Schema.boolean().default(true),
-  brainDir: Schema.string().default(DEFAULT_BRAIN_DIR),
-  sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(1500),
-  rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(6),
-  symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(500),
-  digestEnabled: Schema.boolean().default(true),
-  interceptReads: Schema.boolean().default(true),
-  duplicateReadMode: Schema.union(['warn', 'deny', 'off']).default('warn'),
-  reinjectionInterval: Schema.number().min(0).max(10_000).default(25),
-  bashOutputMode: Schema.union(['off', 'suggest', 'on']).default('on'),
-  bashOutputThresholdTokens: Schema.number().min(100).max(1 << 20).default(2000),
-  bashOutputMinSavingsRatio: Schema.number().min(0).max(0.95).default(0.3),
-  bashOutputFamilies: Schema.dict(Schema.union(['off', 'suggest', 'on'])).default({}),
-  interceptWrites: Schema.boolean().default(true),
-  compactionSurvival: Schema.boolean().default(true),
-  skillsEnabled: Schema.boolean().default(true),
-  autoRescanMinutes: Schema.number().min(0).max(24 * 60).default(0),
+/**
+ * Config schema — validated at load; defaults fill omitted fields.
+ *
+ * Every field is `.volatile()`: `dsh-settings` only exposes volatile fields in
+ * its settings forms, and the settings panel edits these live without a
+ * profile patch or a plugin restart. `apply` receives references and reads
+ * them through {@link liveConfig}.
+ */
+export const Config: Schema<any, any> = Schema.object({
+  maxMapBytes: Schema.number().min(512).max(1 << 20).default(16384).volatile(),
+  maxFileBytes: Schema.number().min(1024).max(1 << 24).default(65536).volatile(),
+  maxFiles: Schema.number().min(1).max(100000).default(4000).volatile(),
+  watch: Schema.boolean().default(true).volatile(),
+  injectAgentsMd: Schema.boolean().default(true).volatile(),
+  agentsMdFile: Schema.string().default('AGENTS.md').volatile(),
+  useGitignore: Schema.boolean().default(true).volatile(),
+  ignore: Schema.array(String).default([...DEFAULT_IGNORE_PATTERNS]).volatile(),
+  hidden: Schema.boolean().default(false).volatile(),
+  symbols: Schema.boolean().default(true).volatile(),
+  symbolBackend: Schema.union(['auto', 'regex', 'lezer']).default('auto').volatile(),
+  debounceMs: Schema.number().min(0).max(60000).default(1000).volatile(),
+  sortBy: Schema.union(['path', 'size']).default('path').volatile(),
+  brainEnabled: Schema.boolean().default(true).volatile(),
+  brainDir: Schema.string().default(DEFAULT_BRAIN_DIR).volatile(),
+  sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(1500).volatile(),
+  rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(6).volatile(),
+  symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(500).volatile(),
+  digestEnabled: Schema.boolean().default(true).volatile(),
+  interceptReads: Schema.boolean().default(true).volatile(),
+  duplicateReadMode: Schema.union(['warn', 'deny', 'off']).default('warn').volatile(),
+  reinjectionInterval: Schema.number().min(0).max(10_000).default(25).volatile(),
+  bashOutputMode: Schema.union(['off', 'suggest', 'on']).default('on').volatile(),
+  bashOutputThresholdTokens: Schema.number().min(100).max(1 << 20).default(2000).volatile(),
+  bashOutputMinSavingsRatio: Schema.number().min(0).max(0.95).default(0.3).volatile(),
+  bashOutputFamilies: Schema.dict(Schema.union(['off', 'suggest', 'on'])).default({}).volatile(),
+  interceptWrites: Schema.boolean().default(true).volatile(),
+  compactionSurvival: Schema.boolean().default(true).volatile(),
+  skillsEnabled: Schema.boolean().default(true).volatile(),
+  autoRescanMinutes: Schema.number().min(0).max(24 * 60).default(0).volatile(),
+  enabled: Schema.boolean().default(true).description('Enable dsh-openwolf (master switch).').volatile(),
+  workspaceMode: Schema.union(['all', 'only', 'except']).default('all').description('Workspace scope: all workspaces, only the listed ones, or all except the listed ones.').volatile(),
+  workspaces: Schema.array(String).default([]).description('Workspace root paths used by workspaceMode (one path per entry; ~ is expanded).').volatile(),
 })
+
+/** A volatile config field as the loader hands it to `apply`. */
+interface ConfigRef<T> {
+  get(): T
+}
+
+/** `Config` as delivered to `apply`: every field arrives as a live reference. */
+type ConfigRefs = { [K in keyof Config]: ConfigRef<Config[K]> }
+
+/**
+ * Read volatile config references through a plain object of live getters, so
+ * every `config.field` read returns the current value while the rest of the
+ * plugin keeps working with ordinary values.
+ */
+function liveConfig(refs: ConfigRefs): Config {
+  const values: Record<string, unknown> = {}
+  for (const key of Object.keys(refs) as Array<keyof Config>) {
+    Object.defineProperty(values, key, { enumerable: true, get: () => refs[key].get() })
+  }
+  return values as unknown as Config
+}
 
 /** Derive scan options from validated config. */
 function scanOptionsOf(config: Config): ScanOptions {
@@ -227,17 +265,42 @@ function wolfMessage(text: string, session?: SessionFormatCarrier) {
 }
 
 /** Main plugin: registers the service internals, the brain, hooks, and tools. */
-export function apply(ctx: Context, config: Config) {
+export function apply(ctx: Context, rawConfig: ConfigRefs) {
+  const config = liveConfig(rawConfig)
   const cache = new Map<string, CacheEntry>()
   const brains = new Map<string, WolfBrain>()
   const timers = new Set<NodeJS.Timeout>()
   const toolCallCounts = new Map<string, number>()
   const selfReadWarned = new Map<string, Set<string>>()
-  const opts = scanOptionsOf(config)
+  const optsOf = (): ScanOptions => scanOptionsOf(config)
+
+  // The plugin ships its own settings page (lib/client.js). Tell dsh-settings
+  // not to expect an automatic form, when that optional service is present.
+  ctx.inject(['settings'], (inner: any) => {
+    inner.effect(() => inner.settings.configure({ auto: false }, ctx.fiber), 'openwolf: settings presentation')
+  })
+
+  /** Current workspace scope settings. */
+  const workspaceScope = (): WorkspaceScope => ({
+    enabled: config.enabled,
+    mode: config.workspaceMode,
+    workspaces: config.workspaces,
+  })
+
+  /** Whether dsh-openwolf operates in this workspace. */
+  const workspaceEnabled = (root: string): boolean => isWorkspaceEnabled(root, workspaceScope())
+
+  /** Throw the tool-level disabled error for an out-of-scope workspace. */
+  const assertWorkspaceEnabled = (root: string): void => {
+    if (!workspaceEnabled(root)) {
+      throw new Error(`dsh-openwolf is disabled for workspace "${root}". Enable it in Settings → Plugins → OpenWolf (enabled / workspaceMode / workspaces).`)
+    }
+  }
 
   /** The brain for a workspace root (lazy-created). */
   const brainOf = async (root: string): Promise<WolfBrain | null> => {
     if (!config.brainEnabled) return null
+    if (!workspaceEnabled(root)) return null
     let brain = brains.get(root)
     if (brain === undefined) {
       brain = new WolfBrain(root, config.brainDir)
@@ -250,7 +313,7 @@ export function apply(ctx: Context, config: Config) {
 
   /** Refresh the cached map for a root, pin scan state, then re-inject AGENTS.md. */
   const refresh = async (root: string): Promise<{ map: CodeMap; injected: boolean; agentsMd: string | null; injectedBytes: number }> => {
-    const scanned = await scanCodebase(root, opts)
+    const scanned = await scanCodebase(root, optsOf())
     const brain = await brainOf(root)
     const partial = scanned.truncated || scanned.skippedFiles > 0
     let map = scanned
@@ -300,7 +363,7 @@ export function apply(ctx: Context, config: Config) {
       if (brain !== null) {
         const index = await brain.readAnatomyIndex()
         if (index !== null && index.files.length > 0) {
-          const { map } = await refreshMapFromIndex(root, index, opts)
+          const { map } = await refreshMapFromIndex(root, index, optsOf())
           cache.set(root, { map, watcher: null })
           return map
         }
@@ -324,7 +387,7 @@ export function apply(ctx: Context, config: Config) {
     try {
       const { stat } = await import('node:fs/promises')
       const st = await stat(absPath)
-      const updated = await analyzeFile(absPath, st.size, st.mtimeMs, opts)
+      const updated = await analyzeFile(absPath, st.size, st.mtimeMs, optsOf())
       updated.path = relPath
       const idx = entry.map.files.findIndex((f) => f.path === relPath)
       if (idx !== -1) {
@@ -360,17 +423,25 @@ export function apply(ctx: Context, config: Config) {
   }
 
   // ── auto-rescan: keep cached roots fresh without tool calls ───────────
-  if (config.autoRescanMinutes > 0) {
-    const timer = setInterval(() => {
+  const scheduleAutoRescan = (): void => {
+    // Re-read on every arm so a live settings change is picked up at the next tick.
+    const minutes = config.autoRescanMinutes
+    if (!Number.isFinite(minutes) || minutes <= 0) return
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      scheduleAutoRescan()
+      if (!config.enabled) return
       for (const root of [...cache.keys()]) {
+        if (!workspaceEnabled(root)) continue
         void refresh(root).catch((err: unknown) => {
           console.warn(`[dsh-openwolf] auto-rescan failed for ${root}: ${err instanceof Error ? err.message : String(err)}`)
         })
       }
-    }, config.autoRescanMinutes * 60_000)
+    }, minutes * 60_000)
     timer.unref?.() // one-shot processes can still exit
     timers.add(timer)
   }
+  scheduleAutoRescan()
 
   // ── session digest injection ──────────────────────────────────────────
   // DSH >= 0.4 publishes `agent/created` (serial and awaited, carrying `source`)
@@ -382,6 +453,7 @@ export function apply(ctx: Context, config: Config) {
     if (digestedAgents.has(agent)) return
     digestedAgents.add(agent)
     const root = agent.session?.header?.cwd ?? process.cwd()
+    if (!workspaceEnabled(root)) return
     const brain = await brainOf(root)
     if (brain === null) return
     const sessionId = String(agent.id ?? (agent.session as { id?: unknown } | undefined)?.id ?? '')
@@ -487,6 +559,7 @@ export function apply(ctx: Context, config: Config) {
         return agents?.get?.((session as { id?: unknown }).id)?.session?.header?.cwd
       })()
     if (root === undefined) return
+    if (!workspaceEnabled(root)) return
     const brain = await brainOf(root)
     if (brain === null) return
     if (type === 'compaction/start') {
@@ -617,11 +690,12 @@ export function apply(ctx: Context, config: Config) {
 
   // ── duplicate-read denial before the read runs (deny mode) ────────────
   ctx.on('tools/pre-execute', async (exec, next) => {
+    const root = resolveWorkspace(exec)
+    if (!workspaceEnabled(root)) return next()
     if (!config.interceptReads || config.duplicateReadMode !== 'deny' || exec.name !== 'read' || exec.agent === undefined) {
       return next()
     }
     try {
-      const root = resolveWorkspace(exec)
       const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
       const filePath = args.file_path
       if (typeof filePath !== 'string' || filePath === '' || isRangedRead(args)) return next()
@@ -652,6 +726,7 @@ export function apply(ctx: Context, config: Config) {
     try {
       if (exec.agent === undefined) return decision
       const root = resolveWorkspace(exec)
+      if (!workspaceEnabled(root)) return decision
       const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
       const filePath = args.file_path
       if (typeof filePath !== 'string' || filePath === '') return decision
@@ -787,6 +862,8 @@ export function apply(ctx: Context, config: Config) {
     const decision = (await next()) as PostToolDecision
     if (config.reinjectionInterval <= 0 || exec.agent === undefined) return decision
     if (decision.kind !== 'accept') return decision
+    const root = resolveWorkspace(exec)
+    if (!workspaceEnabled(root)) return decision
     const sessionId = agentSessionId(exec.agent)
     if (sessionId === '') return decision
     const count = (toolCallCounts.get(sessionId) ?? 0) + 1
@@ -796,7 +873,6 @@ export function apply(ctx: Context, config: Config) {
     }
     toolCallCounts.set(sessionId, 0)
     try {
-      const root = resolveWorkspace(exec)
       const brain = await brainOf(root)
       if (brain === null) return decision
       const rules = extractTopRules(await brain.readCerebrum(), 3)
@@ -818,6 +894,8 @@ export function apply(ctx: Context, config: Config) {
     if (decision.kind !== 'accept') return decision
     if (exec.name !== 'bash' && exec.name !== 'winbash') return decision
     if (result.isError === true || config.bashOutputMode === 'off') return decision
+    const root = resolveWorkspace(exec)
+    if (!workspaceEnabled(root)) return decision
     const args = (exec.arguments ?? {}) as { command?: unknown }
     if (typeof args.command !== 'string' || args.command.trim() === '') return decision
     const content = decision.content ?? result.content
@@ -829,7 +907,6 @@ export function apply(ctx: Context, config: Config) {
     if (exec.name === 'winbash' && (original.includes('[stderr]\n') || /\[(?:exit code: [1-9]\d*|timed out|killed by signal)/.test(original))) {
       return decision
     }
-    const root = resolveWorkspace(exec)
     const governed = await governBashOutput(root, args.command, original, {
       mode: config.bashOutputMode,
       thresholdTokens: config.bashOutputThresholdTokens,
@@ -860,7 +937,7 @@ export function apply(ctx: Context, config: Config) {
 
   // ── watcher ──────────────────────────────────────────────────────────
   const ensureWatcher = (root: string): void => {
-    if (!config.watch) return
+    if (!config.watch || !workspaceEnabled(root)) return
     const existing = cache.get(root)
     if (existing?.watcher !== null && existing?.watcher !== undefined) return
     const watcher = watch(root, {
@@ -874,7 +951,7 @@ export function apply(ctx: Context, config: Config) {
         const rel = path.slice(root.length).replace(/^[\\/]+/, '').replace(/\\/g, '/')
         if (rel === '') return true
         if (!config.hidden && rel.split('/').some((seg) => seg.startsWith('.'))) return true
-        return opts.extraIgnore.some((p) => matchLite(p, rel))
+        return optsOf().extraIgnore.some((p) => matchLite(p, rel))
       },
       awaitWriteFinish: { stabilityThreshold: Math.max(200, config.debounceMs / 2), pollInterval: 100 },
     })
@@ -884,6 +961,7 @@ export function apply(ctx: Context, config: Config) {
       pending = setTimeout(() => {
         if (pending !== null) timers.delete(pending)
         pending = null
+        if (!workspaceEnabled(root)) return
         void refresh(root).catch((err: unknown) => {
           console.warn(`[dsh-openwolf] refresh failed for ${root}: ${err instanceof Error ? err.message : String(err)}`)
         })
@@ -934,6 +1012,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       ensureWatcher(root)
       const map = await getMap(root, args.refresh === true)
       const cap = typeof args.maxBytes === 'number' ? Math.max(512, Math.floor(args.maxBytes)) : config.maxMapBytes
@@ -999,8 +1078,9 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const previewBytes = typeof args.previewBytes === 'number' ? Math.max(256, Math.floor(args.previewBytes)) : undefined
-      const digest = await summarizeFile(root, args.path, opts, previewBytes)
+      const digest = await summarizeFile(root, args.path, optsOf(), previewBytes)
       return {
         path: digest.path,
         exists: digest.exists,
@@ -1046,6 +1126,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       ensureWatcher(root)
       const { map, injected, agentsMd, injectedBytes } = await refresh(root)
       return {
@@ -1094,6 +1175,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const entry = cache.get(root)
       // Read-only brain access: cold-start verification must not create or
       // rewrite brain files just to check the durable index.
@@ -1167,6 +1249,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       return {
@@ -1205,6 +1288,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       if (typeof args.body === 'string') {
@@ -1251,6 +1335,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       await brain.appendCerebrum(args.section ?? 'Preferences', args.entry)
@@ -1319,6 +1404,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       if (typeof args.error === 'string' && args.error !== '') {
@@ -1359,6 +1445,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       const ledger = await brain.readLedger()
@@ -1438,6 +1525,7 @@ export function apply(ctx: Context, config: Config) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
+      assertWorkspaceEnabled(root)
       const brain = await brainOf(root)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       if (typeof args.remove_id === 'string' && args.remove_id !== '') {

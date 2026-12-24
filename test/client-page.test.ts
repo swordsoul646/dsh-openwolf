@@ -1,0 +1,63 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+test('client module registers the OpenWolf settings section', async () => {
+  let spec: any
+  ;(globalThis as any).window = { __ModuleLoader__: { load(loaded: any) { spec = loaded } } }
+  try {
+    await import('../src/client.ts')
+  } finally {
+    delete (globalThis as any).window
+  }
+  assert.equal(spec?.id, '@frankrwu/dsh-openwolf')
+  const fakeReact = {
+    createElement: () => null,
+    useState: () => [undefined, () => {}],
+  }
+  const exported = spec.factory((id: string) => {
+    if (id === 'react') return fakeReact
+    throw new Error(`unexpected require: ${id}`)
+  })
+  assert.deepEqual(exported.inject, ['slots', 'locale', 'configForms'])
+
+  const registered: Array<{ options: any; component: any }> = []
+  let servedNamespaces: string[] = []
+  const controllerForm = {
+    getSnapshot: () => ({ status: 'ready', value: { enabled: true }, base: {}, user: {}, revision: 1, writable: true }),
+    subscribe: () => () => {},
+    mutate: async () => true,
+    unset: async () => true,
+  }
+  const ctx = {
+    locale: { bind: () => (key: string) => key, register: () => () => {} },
+    effect: (fn: () => any) => fn(),
+    configForms: {
+      get: () => controllerForm,
+      whileServed: (names: string[], callback: () => any) => {
+        servedNamespaces = names
+        return callback()
+      },
+    },
+    slots: {
+      inject: (_name: string, callback: () => any) => callback(),
+      register: (options: any, component: any) => {
+        registered.push({ options, component })
+        return () => {}
+      },
+    },
+  }
+  exported.apply(ctx)
+
+  assert.deepEqual(servedNamespaces, ['openwolf'])
+  const section = registered.find((entry) => entry.options.name === 'settings.section')
+  assert.ok(section, 'settings.section is registered')
+  assert.equal(section.options.id, 'openwolf')
+  assert.equal(section.options.locale, 'openwolf.settings')
+  assert.equal(typeof section.options.label, 'function')
+  const face = section.options.inject()
+  assert.equal(typeof face.mutate, 'function')
+  assert.equal(typeof face.unsetField, 'function')
+  assert.equal(face.hooks.openwolfSettings.getSnapshot().status, 'ready')
+  await face.mutate([{ op: 'set', path: ['enabled'], value: false }])
+  await face.unsetField('enabled')
+})

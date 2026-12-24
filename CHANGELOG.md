@@ -9,6 +9,14 @@ promoted to `latest` when verified. Version history follows
 
 ### Added
 
+- **Plugin settings page and per-workspace activation.** Every config field is
+  now `.volatile()`, so DSH serves them as the `openwolf` settings namespace:
+  **Settings → Plugins → OpenWolf** (and the bundle's Configure page) edits them
+  through `configForms` and saves them without manual `cordis.patch.yml` edits or
+  a restart. New `enabled` master switch plus `workspaceMode` (`all` / `only` /
+  `except`) and `workspaces`: in an out-of-scope workspace `wolf_*` tools refuse
+  to run and the digest, read/write interception, watcher and auto-rescan skip
+  it — no `.dshwolf/` is created there.
 - **OpenWolf 2.5.3 alignment for the applicable DSH behaviors.** The fork now
   covers the P0/P1/P2 items from `docs/OPENWOLF-2.5.3-GAP.md`, with DSH-native
   implementations and independent MIT code:

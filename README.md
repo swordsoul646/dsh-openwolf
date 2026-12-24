@@ -420,12 +420,17 @@ cron 用的。
 
 ## 配置
 
-所有选项经 schema 校验、默认值合理；**无需配置任何东西**。在 profile 的
+所有选项经 schema 校验、默认值合理；**无需配置任何东西**。推荐直接在 DSH 里改：
+打开 **设置 → 插件 → OpenWolf**（或插件页上的 **Configure**），所有字段保存后
+立即生效，不需要手动编辑 `cordis.patch.yml`。同一份配置也可以在 profile 的
 `cordis.patch.yml` 中按行 id（`openwolf`）覆盖：
 
 ```yaml
 - id: openwolf
   config:
+    enabled: true             # 总开关
+    workspaceMode: all        # all | only（仅列出的工作区）| except（排除列出的工作区）
+    workspaces: []            # 工作区根目录列表；一行路径/数组一项，支持 ~ 与带引号粘贴
     maxMapBytes: 16384        # 注入/返回地图文本的上限（字节）
     maxFileBytes: 65536       # 超过此大小的文件只列不读
     maxFiles: 4000            # 每个工作区扫描文件数上限
@@ -449,6 +454,11 @@ cron 用的。
     bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # 每 N 分钟自动重扫缓存根（0 = 关）
 ```
+
+**按工作区单独生效**：`workspaceMode: only` 只对 `workspaces` 里列出的工作区生效；
+`except` 排除列出的工作区；`all` 对所有工作区生效。未生效的工作区里 `wolf_*` 工具
+会直接报错，会话摘要、读写拦截、watcher 与自动重扫都会跳过，也不会在该工作区创建
+`.dshwolf/`。`enabled: false` 则全局关闭。
 
 后层可按 `id` 整体覆盖该行，部署方保留自己的默认值。
 

@@ -465,11 +465,18 @@ Verified to load on DSH `0.4.0-alpha.1` (the `wolf_*` tools and skills register)
 ## Config
 
 Everything is schema-validated with sane defaults; nothing needs configuring.
-Override any option in your profile's `cordis.patch.yml` (row id `openwolf`):
+Recommended: edit it in DSH under **Settings → Plugins → OpenWolf** (or the
+**Configure** page on the plugin's bundle row) — every field takes effect as
+soon as it is saved, with no manual `cordis.patch.yml` editing. The same
+configuration can still be overridden in your profile's `cordis.patch.yml`
+(row id `openwolf`):
 
 ```yaml
 - id: openwolf
   config:
+    enabled: true             # master switch
+    workspaceMode: all        # all | only (listed workspaces) | except (all but listed)
+    workspaces: []            # workspace root paths; ~ and quoted pastes are accepted
     maxMapBytes: 16384        # cap on the injected/returned map text (bytes)
     maxFileBytes: 65536       # files larger than this are listed, not opened
     maxFiles: 4000            # hard cap on scanned files per workspace
@@ -493,6 +500,12 @@ Override any option in your profile's `cordis.patch.yml` (row id `openwolf`):
     bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # auto-rescan cached roots every N minutes (0 = off)
 ```
+
+**Per-workspace activation:** `workspaceMode: only` activates the plugin only in
+the listed workspaces; `except` excludes them; `all` activates it everywhere. In
+an out-of-scope workspace `wolf_*` tools return an error, and the session digest,
+read/write interception, watchers and auto-rescan are skipped without creating a
+`.dshwolf/` directory. `enabled: false` turns the plugin off globally.
 
 A later layer can override the whole row by `id`, so deployments keep their
 own defaults.
