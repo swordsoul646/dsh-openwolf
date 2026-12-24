@@ -1,0 +1,104 @@
+name: Release
+
+# Tag-driven release:
+#   git tag -a v0.12.0 -m "v0.12.0" && git push origin v0.12.0
+# Publishes package.json's version to npm through OIDC trusted publishing
+# (no NPM_TOKEN; provenance is generated automatically) and creates a GitHub
+# Release. Bump the version + CHANGELOG and commit BEFORE pushing the tag.
+#
+# One-time npmjs.com setup: package Settings -> Trusted publishing ->
+# GitHub Actions: owner swordsoul646, repo dsh-openwolf, workflow filename
+# release.yml, environment empty, allowed actions: npm publish.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # OIDC token for npm trusted publishing
+      contents: write # create the GitHub Release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches package.json and is on master
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          pkg_version="$(node -p "require('./package.json').version")"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "::error::tag v${tag_version} does not match package.json version ${pkg_version}"
+            exit 1
+          fi
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::tag commit ${GITHUB_SHA} is not on origin/master — commit the release first"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      # No `registry-url`: it would write `_authToken=${NODE_AUTH_TOKEN}` into
+      # .npmrc and npm would skip the OIDC exchange. Default registry is npmjs.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install npm CLI (trusted publishing needs >= 11.5.1)
+        run: |
+          npm install -g npm@11
+          npm --version
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit + integration tests
+        run: node --test --experimental-strip-types "test/*.test.ts"
+
+      - name: Integration harness tests
+        run: node test/harness-integration.mjs && node test/harness-integration2.mjs
+
+      - name: Build
+        run: pnpm build
+
+      - name: Package sanity (tarball contents)
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e "const j=require('./pack.json')[0]; const f=j.files.map(x=>x.path); for (const need of ['lib/index.js','cordis.patch.yml','bin/wolf.mjs','README.md']) { if (!f.includes(need)) { console.error('missing '+need); process.exit(1) } } console.log('pack ok: '+f.length+' files')"
+
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          dist_tag=latest
+          case "$version" in
+            *-*) dist_tag=rc ;;
+          esac
+          echo "publishing ${version} to npm dist-tag '${dist_tag}'"
+          npm publish --tag "$dist_tag"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          args=(--verify-tag --generate-notes --title "v${version}")
+          case "$version" in
+            *-*) args+=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" "${args[@]}"
