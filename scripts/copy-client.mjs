@@ -11,4 +11,5 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const target = resolve(root, 'lib/client.js')
 await mkdir(dirname(target), { recursive: true })
 await copyFile(resolve(root, 'src/client.js'), target)
-console.log('copied src/client.js -> lib/client.js')
+// Log to stderr so `npm pack --json` stdout stays parseable JSON (prepare runs this script).
+console.error('copied src/client.js -> lib/client.js')
