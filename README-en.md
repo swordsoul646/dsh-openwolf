@@ -343,6 +343,10 @@ own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
 
 Verified to load on DSH `0.4.0-alpha.1` (the `wolf_*` tools and skills register).
 
+> **Support floor: DSH 0.4.0-alpha.1.** Earlier hosts (including 0.3.0-rc.5 and
+> 0.3.x) are unsupported and are refused by DSH per `engines.dsh`; this package
+> does not maintain a 0.3.x compatibility branch.
+
 > The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is
 > what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer
 > because it owns the session-format generation (`SESSION_FORMAT_VERSION`): a host that

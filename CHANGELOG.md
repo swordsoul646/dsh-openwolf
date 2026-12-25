@@ -5,6 +5,22 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.12.1] — 2026-12-25
+
+### Changed
+
+- **DSH support floor documented.** README and README-en now state that support
+  starts at DSH `0.4.0-alpha.1`; earlier hosts (including `0.3.0-rc.5` and
+  `0.3.x`) are unsupported and refused by `engines.dsh`. No `0.3.x`
+  compatibility branch is maintained.
+
+### Fixed
+
+- **Session digest on a resumed blank Session.** Restoring an empty Session
+  (the New Session page precedes the first message) now still injects the
+  digest; `resume` skips only when the Session has actually made a model
+  request.
+
 ## [0.12.0] — 2026-12-25
 
 ### Added

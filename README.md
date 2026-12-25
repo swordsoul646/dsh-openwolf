@@ -308,6 +308,9 @@ cron 用的。
 
 已在 DSH `0.4.0-alpha.1` 上验证加载（`wolf_*` 工具与技能均正常注册）。
 
+> **支持门槛：从 DSH 0.4.0-alpha.1 开始。** 更早的宿主（包括 0.3.0-rc.5 与 0.3.x）
+> 不受支持，会按 `engines.dsh` 被 DSH 拒绝加载；本包不维护 0.3.x 兼容分支。
+
 > 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准 —— 插件市场按它们
 > 判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际
 > （`SESSION_FORMAT_VERSION`）由它持有：宿主换格式这类破坏必须能在声明层面被发现。
