@@ -337,7 +337,8 @@ own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
 - DeepSeek Harness **^0.4.0-alpha.1** (`engines.dsh`)
 - Host packages used at runtime (`peerDependencies`): `@deepseek-ai/dsh-tools`,
   `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session`
-  at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`
+  at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`; `@deepseek-ai/schemastery`
+  at `>= 3.20.0 < 4`
 - A DeepSeek Harness profile (any: `web`, `headless`, …)
 - Windows, macOS, or Linux
 

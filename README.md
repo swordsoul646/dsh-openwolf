@@ -302,7 +302,8 @@ cron 用的。
 - DeepSeek Harness **^0.4.0-alpha.1**（`engines.dsh`）
 - 运行时用到的宿主包（`peerDependencies`）：
   `@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、
-  `@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`
+  `@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`，
+  `@deepseek-ai/schemastery` `>= 3.20.0 < 4`
 - 任意 DeepSeek Harness profile（`web`、`headless`、…）
 - Windows、macOS 或 Linux
 

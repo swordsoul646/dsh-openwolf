@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@deepseek-ai/schemastery':
-        specifier: ^3.20.1
-        version: 3.20.1
       chokidar:
         specifier: ^4.0.3
         version: 4.0.3
@@ -69,6 +66,9 @@ importers:
       '@deepseek-ai/dsh-user-approval':
         specifier: ^0.1.0-rc.6
         version: 0.1.0-rc.6(dbdaba06c174c5e30e3a58edf3cc27a9)
+      '@deepseek-ai/schemastery':
+        specifier: ^3.20.1
+        version: 3.20.1
       '@types/node':
         specifier: ^24.0.0
         version: 24.13.3
