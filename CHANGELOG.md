@@ -5,6 +5,25 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.12.2] — 2026-12-25
+
+### Changed
+
+- **`@deepseek-ai/schemastery` declared as a peer dependency.** Moved from
+  `dependencies` into `peerDependencies` (`>=3.20.0 <4`) so DSH's own copy is
+  used; retained in `devDependencies` for builds. README/README-en requirements
+  updated and `pnpm-lock.yaml` regenerated.
+
+### Fixed
+
+- **Token ledger session count undercounted.** `recordInjection` created a
+  session row for injection-only sessions without incrementing
+  `lifetime.total_sessions`, and a later `recordSessionUsage` on that existing
+  row did not increment it either. The injection path now counts new sessions,
+  and both writers clamp the counter to at least the retained row count so
+  pre-fix ledgers heal on their next write. `wolf_report` now shows the true
+  session total.
+
 ## [0.12.1] — 2026-12-25
 
 ### Changed
