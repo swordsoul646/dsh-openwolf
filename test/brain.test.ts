@@ -242,6 +242,49 @@ test('recordInjection accounts overhead per session and source', async () => {
     assert.equal(session.injected_by_source?.anatomy_hint, 50)
     assert.equal(ledger.lifetime.injected_tokens, 175)
     assert.equal(ledger.lifetime.injected_by_source?.session_digest, 125)
+    assert.equal(ledger.lifetime.total_sessions, 1, 'injection-created session is counted')
+  } finally {
+    await rm(ledgerRoot, { recursive: true, force: true })
+  }
+})
+
+test('recordInjection-counted session is not recounted when usage arrives later', async () => {
+  const ledgerRoot = await mkdtemp(join(tmpdir(), 'openwolf-injection-count-'))
+  try {
+    const b = new WolfBrain(ledgerRoot, '.dshwolf')
+    await b.ensure()
+    await b.recordInjection('inj-then-usage', 'session_digest', 100)
+    await b.recordSessionUsage('inj-then-usage', 'agent-x', 2000)
+    await b.recordInjection('inj-then-usage', 'anatomy_hint', 10)
+    const ledger = await b.readLedger()
+    assert.equal(ledger.lifetime.total_sessions, 1)
+    assert.equal(ledger.sessions.length, 1)
+    assert.equal(ledger.sessions[0]?.measured_tokens, 2000)
+    assert.equal(ledger.sessions[0]?.injected_tokens, 110)
+  } finally {
+    await rm(ledgerRoot, { recursive: true, force: true })
+  }
+})
+
+test('usage write heals a ledger whose session count lagged behind its rows', async () => {
+  const ledgerRoot = await mkdtemp(join(tmpdir(), 'openwolf-ledger-heal-'))
+  try {
+    const b = new WolfBrain(ledgerRoot, '.dshwolf')
+    await b.ensure()
+    await b.recordInjection('a', 'session_digest', 10)
+    await b.recordInjection('b', 'session_digest', 10)
+    // Simulate a pre-fix ledger: two rows but the counter only saw one.
+    const ledgerPath = join(ledgerRoot, '.dshwolf', 'token-ledger.json')
+    const raw = JSON.parse(await readFile(ledgerPath, 'utf8')) as {
+      lifetime: { total_sessions: number }
+      sessions: unknown[]
+    }
+    raw.lifetime.total_sessions = 1
+    await writeFile(ledgerPath, JSON.stringify(raw, null, 2), 'utf8')
+    await b.recordSessionUsage('c', undefined, 300)
+    const healed = await b.readLedger()
+    assert.equal(healed.sessions.length, 3)
+    assert.equal(healed.lifetime.total_sessions, 3)
   } finally {
     await rm(ledgerRoot, { recursive: true, force: true })
   }

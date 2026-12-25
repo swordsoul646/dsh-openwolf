@@ -503,7 +503,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
         session.at = at ?? new Date().toISOString()
         if (agent !== undefined) session.agent = agent
       } else {
-        ledger.lifetime.total_sessions += 1
+        ledger.lifetime.total_sessions = (ledger.lifetime.total_sessions ?? 0) + 1
         ledger.sessions.push({
           session_id: sessionId,
           ...(agent !== undefined ? { agent } : {}),
@@ -517,6 +517,12 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
         ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
       }
+      // Heal ledgers written before injection-created sessions were counted:
+      // the true unique total can never be below the retained row count.
+      ledger.lifetime.total_sessions = Math.max(
+        ledger.lifetime.total_sessions ?? 0,
+        ledger.sessions.length,
+      )
       await this.writeJSON(join(this.dir, 'token-ledger.json'), ledger)
     })
   }
@@ -534,6 +540,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       if (session === undefined) {
         session = { session_id: id, at: new Date().toISOString() }
         ledger.sessions.push(session)
+        ledger.lifetime.total_sessions = (ledger.lifetime.total_sessions ?? 0) + 1
       }
       session.injected_tokens = (session.injected_tokens ?? 0) + amount
       session.injected_by_source = { ...(session.injected_by_source ?? {}) }
@@ -545,6 +552,10 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
         ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
       }
+      ledger.lifetime.total_sessions = Math.max(
+        ledger.lifetime.total_sessions ?? 0,
+        ledger.sessions.length,
+      )
       await this.writeJSON(join(this.dir, 'token-ledger.json'), ledger)
     })
   }
