@@ -6,8 +6,9 @@ provenance 自动生成。
 
 ## 日常发版
 
-1. 改 `package.json` 的 `version` 和 `CHANGELOG.md`，把全部改动提交到 master
-   （提交信息：`chore: release <version> - <一句话说明>`）。
+1. 改 `package.json` 的 `version`、`CHANGELOG.md`，并新增
+   `docs/release-notes/v<version>.md`（会作为 GitHub Release 的说明正文），把全部
+   改动提交到 master（提交信息：`chore: release <version> - <一句话说明>`）。
 2. 打 tag 并推送（annotated tag，与历史一致）：
 
    ```bash
@@ -18,9 +19,10 @@ provenance 自动生成。
 
 3. 推 tag 后 `.github/workflows/release.yml` 自动执行：
    - 校验 tag 与 `package.json` 版本一致，且 tag 所在提交在 `origin/master` 上；
+   - 校验 `docs/release-notes/v<version>.md` 存在且非空（缺失会在 npm publish 之前失败）；
    - `pnpm install --frozen-lockfile` → `pnpm typecheck` → 单测/集成测试 → 构建 → tarball 内容检查；
    - `npm publish`（OIDC trusted publishing）。版本号含 `-`（如 `0.12.0-rc.1`）发到 `rc` dist-tag，否则发到 `latest`；
-   - 创建 GitHub Release（预发布版本自动标 prerelease，notes 由 GitHub 生成）。
+   - 创建 GitHub Release：说明正文读取 `docs/release-notes/v<version>.md`，预发布版本自动标 prerelease。
 4. 在仓库 Actions 的 Release 运行里确认结果，再看 npm 包页面。
 
 ## 首次配置（每个包一次）

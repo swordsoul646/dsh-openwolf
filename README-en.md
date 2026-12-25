@@ -48,6 +48,14 @@ English | [中文](README.md)
 > [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 (portable features
 > only; host-specific items are not ported — see
 > [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)).
+>
+> **Mutually exclusive with upstream.** This package
+> (`@frankrwu/dsh-openwolf`) and the upstream `dsh-openwolf` package cannot
+> share one DSH profile: both insert the row id `openwolf`, register the same
+> `wolf_*` tools, ship a `dshwolf` CLI, and use the same `.dshwolf/` brain.
+> Before switching, uninstall the other one through DSH (Plugins page or
+> `dsh plugin --profile <name> remove <package>`). `dshwolf harness status`
+> flags the conflict and stale duplicate `insert` rows.
 
 ---
 
@@ -278,7 +286,8 @@ They are grouped by what you are trying to do:
 
 | Command | What it does | When to use it |
 |---|---|---|
-| `dshwolf harness status` | List DSH profiles and whether each has `@frankrwu/dsh-openwolf` wired | "Which of my profiles already have the plugin?" |
+| `dshwolf harness status` | List DSH profiles with wiring, stale duplicate `insert` rows, and upstream `dsh-openwolf` conflicts | "Which of my profiles already have the plugin? Why won't settings save?" |
+| `dshwolf harness clean [--write]` | Preview (or, with `--write`, back up and remove) stale duplicate `openwolf` insert rows left for this package | Clean up old config when settings say "Save was rejected" |
 
 Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 @frankrwu/dsh-openwolf`, or **Plugins → Add plugin** in the DSH GUI.
@@ -394,6 +403,39 @@ live only in the plugin settings; `.dshwolf/config.json` keeps per-agent
 
 A later layer can override the whole row by `id`, so deployments keep their
 own defaults.
+
+## Mutual exclusion and stale config cleanup
+
+`@frankrwu/dsh-openwolf` and the upstream `dsh-openwolf` are mutually exclusive:
+one profile can install only one. Both are bundles that insert row id `openwolf`,
+register the same tools (`wolf_map`, `wolf_file`, …), and ship the `dshwolf`
+command. DSH's plugin market has no conflict declaration field, so this package
+refuses to load when its tool names are already registered by another plugin,
+and `dshwolf harness status` flags a profile that has both.
+
+If saving settings keeps saying "Save was rejected — check the values and try
+again", the values are usually fine. The profile's `cordis.patch.yml` may still
+contain a duplicate insert left by an older install:
+
+```yaml
+- insert:
+    - id: openwolf
+      name: '@frankrwu/dsh-openwolf'
+```
+
+This package is a bundle and already inserts the `openwolf` row from its own
+`cordis.patch.yml`. Inserting the same row id in the profile composes two
+`openwolf` rows, so DSH's post-write check rejects every settings save. Run:
+
+```bash
+dshwolf harness status          # read-only: stale inserts and upstream conflicts
+dshwolf harness clean           # preview the rows that would be removed
+dshwolf harness clean --write   # back up cordis.patch.yml, then remove them
+```
+
+`harness clean` removes only this package's duplicate `insert` rows. It keeps
+the `- id: openwolf` config override and never uninstalls upstream
+`dsh-openwolf`; resolve a mutual-exclusion conflict by removing one through DSH.
 
 ## Limitations
 

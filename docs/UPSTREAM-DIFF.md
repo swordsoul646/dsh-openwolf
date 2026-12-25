@@ -1,23 +1,24 @@
 # 本工程与上游的行为差异
 
 对比基线：上游 `hawk2048/dsh-openwolf` `master` = `v0.10.2`
-（commit `2a9afef`，2026-10-08）。本工程：dsh-openwolf 0.11.1，fork 自该基线。
+（commit `2a9afef`，2026-10-08）。本工程：dsh-openwolf 0.12.0，fork 自该基线。
 
 用语：**dsh-openwolf** 指本工程；**上游** 指 `hawk2048/dsh-openwolf`；
 **openwolf** 指 `cytostack/openwolf` 的 CLI 工具。
 
-完整变更见 [CHANGELOG.md](../CHANGELOG.md) 的 0.11.0 / 0.11.1。本表只列用户可
+完整变更见 [CHANGELOG.md](../CHANGELOG.md) 的 0.11.0 / 0.12.0。本表只列用户可
 观察的行为差异。
 
 ## 1. 安装与宿主契约
 
-| 项 | 上游 0.10.2 | 本工程 0.11.1 |
+| 项 | 上游 0.10.2 | 本工程 0.12.0 |
 | --- | --- | --- |
 | npm 包名 | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
 | `cordis.patch.yml` 行 `name` | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
 | `engines.dsh` | `>=0.1.0-rc.6 <0.3.0` | `^0.4.0-alpha.1` |
 | 会话摘要触发事件 | `agent/session-start` | `agent/created`，保留 `agent/session-start` 兼容路径 |
 | 配置界面 | profile 的 `cordis.patch.yml` 与 `.dshwolf/config.json` | 以上 + DSH 插件设置页（配置字段 `.volatile()`，保存即生效） |
+| 同时安装 | 若干旧版 profile 仍带重复 `insert` 行 | 与上游互斥：同 row id `openwolf`、同 10 个 `wolf_*` 工具、同 CLI；插件启动检测同名工具并拒绝加载。`dshwolf harness status` 报冲突与重复 insert，`harness clean --write` 清理本包旧 insert |
 
 已接旧包名的 profile 需要执行
 `dsh plugin --profile <name> add @frankrwu/dsh-openwolf` 才能换到本工程。
@@ -98,4 +99,4 @@
 - 工具名（`wolf_map`、`wolf_file`、`wolf_refresh`、`wolf_scan`、`wolf_init`、
   `wolf_status`、`wolf_learn`、`wolf_bug`、`wolf_report`、`wolf_schedule`）与
   `.dshwolf/` 大脑布局保持兼容。
-- 0.11.1 只有发布自动化与构建日志变化，无运行时行为变化。
+- 0.11.1 只有发布自动化与构建日志变化，无运行时行为变化；0.12.0 新增 harness 诊断/清理、上游互斥守卫与冷会话 anatomy 提示修复。

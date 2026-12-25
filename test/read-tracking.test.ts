@@ -136,3 +136,24 @@ test('deny mode blocks a duplicate full read before execution and still allows r
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a cold read hydrates the map from the durable index so the anatomy hint still fires', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-cold-hint-'))
+  try {
+    await mkdir(join(root, 'src'), { recursive: true })
+    await writeFile(join(root, 'src/a.ts'), 'export const a = 1\n'.repeat(80))
+    // Build the durable index in one plugin instance, then use a fresh instance
+    // whose in-memory map cache is cold (no wolf_map / wolf_refresh call there).
+    const warm = await mount(root, 'warn')
+    await call(warm.tools, 'wolf_refresh', {}, agentOf('agent-warm', root))
+    const cold = await mount(root, 'warn')
+    const agent = agentOf('agent-cold', root)
+    const first = await call(cold.tools, 'read', { file_path: 'src/a.ts', offset: 1, limit: 2 }, agent)
+    assert.match(contextText(first), /anatomy: src\/a\.ts/)
+    const brain = new WolfBrain(root, '.dshwolf')
+    const state = await brain.readSession('agent-cold')
+    assert.equal(state.anatomy_hits, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

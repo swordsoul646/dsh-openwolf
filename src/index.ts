@@ -55,6 +55,16 @@ export const name = 'dsh-openwolf'
 /** Hard dependencies: the tool registry must exist before we register. */
 export const inject = ['tools']
 
+/**
+ * Global tool names this plugin registers. The upstream `dsh-openwolf` package
+ * (npm name `dsh-openwolf`) registers the same names, so both plugins cannot
+ * run in one DSH profile.
+ */
+const WOLF_TOOL_NAMES = [
+  'wolf_map', 'wolf_file', 'wolf_refresh', 'wolf_scan', 'wolf_init',
+  'wolf_status', 'wolf_learn', 'wolf_bug', 'wolf_report', 'wolf_schedule',
+] as const
+
 /** User-facing configuration. */
 export interface Config {
   /** Cap on the rendered map (bytes) returned by wolf_map. */
@@ -263,6 +273,19 @@ function wolfMessage(text: string, session?: SessionFormatCarrier) {
 
 /** Main plugin: registers the service internals, the brain, hooks, and tools. */
 export function apply(ctx: Context, rawConfig: ConfigRefs) {
+  // Upstream `dsh-openwolf` is mutually exclusive with this package: it inserts
+  // the same `openwolf` row id and registers the same wolf_* tools. Refuse to
+  // load on top of it instead of silently making every tool ambiguous.
+  const alreadyRegistered = WOLF_TOOL_NAMES.filter((toolName) => ctx.tools.get(toolName) !== undefined)
+  if (alreadyRegistered.length > 0) {
+    throw new Error(
+      `dsh-openwolf is mutually exclusive with the upstream "dsh-openwolf" plugin: `
+      + `tool ${alreadyRegistered.join(', ')} is already registered. `
+      + 'Keep only one of "@frankrwu/dsh-openwolf" and "dsh-openwolf" '
+      + '(remove it through DSH: Plugins page or `dsh plugin --profile <name> remove <package>`), then restart DSH.',
+    )
+  }
+
   const config = liveConfig(rawConfig)
   const cache = new Map<string, CacheEntry>()
   const brains = new Map<string, WolfBrain>()
@@ -763,7 +786,17 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         const sessionId = agentSessionId(exec.agent)
         const ranged = isRangedRead(args)
         const mtimeMs = await readMtimeMs(root, path)
-        const entry = fileEntryOf(root, path)
+        let entry = fileEntryOf(root, path)
+        if (entry === null) {
+          // First read before any wolf_map / wolf_refresh in this session:
+          // hydrate the map from the durable index so the anatomy hint still fires.
+          try {
+            await getMap(root)
+            entry = fileEntryOf(root, path)
+          } catch {
+            // best-effort hint hydration; a scan failure must not break the read
+          }
+        }
         const entryFresh = entry !== null && await fileIsFresh(root, entry)
         const hints: string[] = []
         let hintSource = 'read_hint'

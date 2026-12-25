@@ -4,7 +4,8 @@ name: Release
 #   git tag -a v0.12.0 -m "v0.12.0" && git push origin v0.12.0
 # Publishes package.json's version to npm through OIDC trusted publishing
 # (no NPM_TOKEN; provenance is generated automatically) and creates a GitHub
-# Release. Bump the version + CHANGELOG and commit BEFORE pushing the tag.
+# Release. Bump the version + CHANGELOG, add docs/release-notes/v<version>.md,
+# and commit BEFORE pushing the tag.
 #
 # One-time npmjs.com setup: package Settings -> Trusted publishing ->
 # GitHub Actions: owner swordsoul646, repo dsh-openwolf, workflow filename
@@ -43,6 +44,16 @@ jobs:
           git fetch --no-tags origin master
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
             echo "::error::tag commit ${GITHUB_SHA} is not on origin/master — commit the release first"
+            exit 1
+          fi
+
+      - name: Verify release notes
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          notes="docs/release-notes/v${version}.md"
+          if [ ! -s "$notes" ]; then
+            echo "::error::missing release notes file ${notes} — add it before tagging"
             exit 1
           fi
 
@@ -94,7 +105,8 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          args=(--verify-tag --generate-notes --title "v${version}")
+          notes="docs/release-notes/v${version}.md"
+          args=(--verify-tag --notes-file "$notes" --title "v${version}")
           case "$version" in
             *-*) args+=(--prerelease) ;;
           esac

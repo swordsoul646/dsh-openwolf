@@ -28,8 +28,12 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
     mutate: async () => true,
     unset: async () => true,
   }
+  let dictionaries: any
   const ctx = {
-    locale: { bind: () => (key: string) => key, register: () => () => {} },
+    locale: {
+      bind: () => (key: string) => key,
+      register: (_ns: string, values: any) => { dictionaries = values; return () => {} },
+    },
     effect: (fn: () => any) => fn(),
     configForms: {
       get: () => controllerForm,
@@ -58,6 +62,8 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   assert.equal(typeof face.mutate, 'function')
   assert.equal(typeof face.unsetField, 'function')
   assert.equal(face.hooks.openwolfSettings.getSnapshot().status, 'ready')
+  assert.match(dictionaries.zh.rejectedHint, /dshwolf harness clean --write/)
+  assert.match(dictionaries.en.rejectedHint, /dshwolf harness clean --write/)
   await face.mutate([{ op: 'set', path: ['enabled'], value: false }])
   await face.unsetField('enabled')
 })

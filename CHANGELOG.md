@@ -5,6 +5,35 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.12.0] — 2026-12-25
+
+### Added
+
+- **`dshwolf harness status` diagnoses broken plugin settings.** It now flags
+  stale duplicate `openwolf` insert rows in a profile's `cordis.patch.yml`
+  (the cause of "保存被拒绝" / "Save was rejected" on every settings save) and
+  profiles that also install upstream `dsh-openwolf`.
+- **`dshwolf harness clean [profile ...] [--write]`.** Previews, and with
+  `--write` removes after backing up `cordis.patch.yml`, this package's stale
+  duplicate insert rows; it never touches the `- id: openwolf` config override
+  or upstream rows.
+- The settings page's rejection notice now points at `dshwolf harness status`
+  and `dshwolf harness clean --write`.
+
+### Changed
+
+- **Mutual exclusion with upstream `dsh-openwolf`** is documented in
+  README/README-en and MAINTAIN/MAINTAIN-en. Because DSH has no conflict
+  declaration field, the plugin also refuses to load when its `wolf_*` tool
+  names are already registered by another plugin.
+
+### Fixed
+
+- **Anatomy hints on a cold session.** When `interceptReads` is enabled, the
+  first read in a session now hydrates the in-memory map from the durable
+  `.dshwolf` index instead of silently missing the hint until `wolf_map` or
+  `wolf_refresh` is called.
+
 ## [0.11.1] — 2026-12-25
 
 ### Changed

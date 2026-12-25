@@ -57,6 +57,25 @@ The plugin does not write `AGENTS.md`: the protocol and state are delivered to
 the model by the session-start digest, and the full map stays in
 `.dshwolf/anatomy.md` and the `wolf_map` tool.
 
+## Profile patches and mutual exclusion
+
+- This package installs as a bundle: its own `cordis.patch.yml` inserts row id
+  `openwolf`. A profile's `cordis.patch.yml` should only carry the
+  `- id: openwolf` config override; `- insert: - id: openwolf
+  name: '@frankrwu/dsh-openwolf'` is a leftover from an older install. The
+  duplicate insert composes two rows with the same id, and after a write
+  `dsh-settings` compares the first (config-less) row, so every settings save
+  is rejected (the page only shows the generic "Save was rejected").
+- `dshwolf harness status` detects such duplicates (it first confirms the
+  package is in `dsh.profile.bundles` and its bundle patch inserts `openwolf`);
+  `dshwolf harness clean --write` backs up and removes them. See
+  `src/harness-profile.ts`: removal works on yaml AST ranges, one full line per
+  node, preserving other comments and `!!js` expressions.
+- Upstream `dsh-openwolf` is mutually exclusive with this package (same row id,
+  same ten `wolf_*` tools, same CLI, same `.dshwolf/`). On startup the plugin
+  throws if `wolf_*` names are already registered, telling the user to keep
+  only one; `harness status` flags profiles with both.
+
 ## Context Management
 
 - **Session digest.** Progressive disclosure: a state-file index (one line per

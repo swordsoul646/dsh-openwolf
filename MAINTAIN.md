@@ -52,6 +52,21 @@ agent 不会重做已完成的工作
 插件不写入 `AGENTS.md`：协议与状态由会话启动时的摘要推送给模型，完整地图留在
 `.dshwolf/anatomy.md` 与 `wolf_map` 工具里。
 
+## Profile 补丁与互斥
+
+- 本包以 bundle 形式安装：自身 `cordis.patch.yml` 插入 row id `openwolf`。
+  profile 的 `cordis.patch.yml` 只应有 `- id: openwolf` 的 config 覆盖；
+  `- insert: - id: openwolf name: '@frankrwu/dsh-openwolf'` 是旧安装残留。
+  重复 insert 会组合出两条同 id 行，`dsh-settings` 写入后的比对命中第一条
+  空配置行，所有设置保存都被拒绝（设置页只显示通用的「保存被拒绝」）。
+- `dshwolf harness status` 检测这种重复行（需确认包确实在
+  `dsh.profile.bundles` 且其 bundle patch 插入了 `openwolf`）；
+  `dshwolf harness clean --write` 备份后删除。实现见 `src/harness-profile.ts`：
+  基于 yaml AST range 删除整行，保留其他注释与 `!!js` 表达式。
+- 上游 `dsh-openwolf` 与本包互斥（同 row id、同 10 个 `wolf_*` 工具、同 CLI、
+  同 `.dshwolf/`）。插件启动时若发现 `wolf_*` 已注册就抛错并提示只保留一个；
+  `harness status` 标出同时存在两者的 profile。
+
 ## 上下文管理
 
 - **会话摘要。** 渐进披露：会话开始时注入状态文件索引（每个文件一行）、已填写的

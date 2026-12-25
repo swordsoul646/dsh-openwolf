@@ -84,6 +84,7 @@ if (loader !== undefined) {
         reset: '恢复默认',
         saved: '已保存',
         rejected: '保存被拒绝，请检查数值后重试',
+        rejectedHint: '若反复被拒绝：profile 里可能残留旧的 openwolf insert 行，或同时安装了上游 dsh-openwolf。运行 `dshwolf harness status` 查看；`dshwolf harness clean --write` 可清理旧行。',
         failed: '保存失败',
         loading: '正在读取设置…',
         unavailable: '当前 DSH 未提供设置服务（需要 0.4.0-alpha.1 或更新版本）',
@@ -156,6 +157,7 @@ if (loader !== undefined) {
         reset: 'Reset to default',
         saved: 'Saved',
         rejected: 'Save was rejected — check the values and try again',
+        rejectedHint: 'If saving keeps failing, the profile may still have a stale openwolf insert row, or the upstream dsh-openwolf plugin may be installed too. Run `dshwolf harness status`; `dshwolf harness clean --write` removes the stale row.',
         failed: 'Save failed',
         loading: 'Loading settings…',
         unavailable: 'This DSH does not serve plugin settings (needs 0.4.0-alpha.1 or newer)',
@@ -484,7 +486,10 @@ if (loader !== undefined) {
           h('div', { className: 'ow-footer' },
             h('button', { type: 'button', className: 'ow-btn primary', disabled: !writable || saving || dirtyKeys.length === 0, onClick: () => { void save() } }, t('save')),
             dirtyKeys.length > 0 ? h('button', { type: 'button', className: 'ow-btn', disabled: saving, onClick: discardAll }, t('discard')) : null,
-            h('span', { className: noticeClass, role: 'status' }, noticeText !== '' ? noticeText : dirtyKeys.length > 0 ? t('dirty') : '')))
+            h('span', { className: noticeClass, role: 'status' }, noticeText !== '' ? noticeText : dirtyKeys.length > 0 ? t('dirty') : '')),
+          notice !== null && notice.kind === 'rejected'
+            ? h('p', { className: 'ow-notice', style: { marginTop: '6px' } }, t('rejectedHint'))
+            : null)
       }
 
       /** Create the settings controller: one store over the shared config form. */
