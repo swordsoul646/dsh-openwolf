@@ -3,6 +3,11 @@
 > 范围说明：本仓库是 **dsh-openwolf**（DeepSeek Harness 插件及其 `dshwolf` 辅助
 > CLI），不是面向 Claude Code / Codex / OpenCode / Gemini / Cursor 的上游 OpenWolf
 > CLI；上游仅作为行为参考，未复制其代码。
+>
+> **历史说明。** 下表 digest 描述（四来源摘要、`agent/session-start`、staleness
+> 警告）是 v0.2 时的实现；0.11.0 起为渐进披露摘要（状态文件索引、已填写的
+> STATUS、top 3 Do-Not-Repeat、协议与 `always: true` 文件），走 `agent/created`
+> （保留旧 `agent/session-start` 兼容），且不再注入 staleness 横幅。
 
 Status: post-completion review of `dsh-openwolf` against the reference
 [OpenWolf v2.0.1](https://www.npmjs.com/package/openwolf) source (read from the

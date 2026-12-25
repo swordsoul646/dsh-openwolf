@@ -1,0 +1,178 @@
+# Maintainer Guide (MAINTAIN)
+
+For maintainers and contributors. Installation and usage live in
+[README-en.md](README-en.md).
+
+Terms: **dsh-openwolf** is this project (npm `@frankrwu/dsh-openwolf`,
+repository `swordsoul646/dsh-openwolf`); **upstream** is
+`hawk2048/dsh-openwolf`; **openwolf** is the CLI tool maintained at
+[`cytostack/openwolf`](https://github.com/cytostack/openwolf).
+
+## Document index
+
+| Document | Purpose |
+| --- | --- |
+| [README-en.md](README-en.md) | install, usage, commands, configuration |
+| [docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md) | version alignment with openwolf |
+| [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md) | behavior differences from upstream |
+| [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md) | openwolf 2.0.1 → 2.5.3 changes and adaptation status |
+| [docs/OPENWOLF-PORT.md](docs/OPENWOLF-PORT.md) | v0.2 port plan (historical snapshot) |
+| [docs/REPLICATION-REVIEW.md](docs/REPLICATION-REVIEW.md) | replication review (historical) |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | v0.2 roadmap (historical proposal) |
+| [docs/INSTALL-FROM-SOURCE.md](docs/INSTALL-FROM-SOURCE.md) | install from source or a local checkout |
+| [docs/RELEASING.md](docs/RELEASING.md) | release flow (tag-triggered npm trusted publishing) |
+| [CHANGELOG.md](CHANGELOG.md) | version history |
+
+## How It Works
+
+```
+Session starts
+    |
+The plugin injects a token-budgeted progressive digest: state-file index,
+filled STATUS next phase, top 3 Do-Not-Repeat rules, the OPENWOLF.md protocol,
+and `always: true` files
+    |
+Agent decides to read a big file
+    |
+The plugin: "auth.ts (~2,900 tok). Symbols: validateToken L82-140 ~450 tok.
+Read with offset/limit to fetch just the part you need."
+    |
+Agent edits files
+    |
+The plugin updates the index under a cross-process lock, logs the action,
+and refreshes the changed file's entry
+    |
+Context compacts mid-session
+    |
+The plugin snapshots state before compaction and re-injects a digest of the
+files already modified, so the agent does not redo finished work
+    |
+Session ends
+    |
+The plugin reads the real token usage from the harness token meter into
+the ledger
+```
+
+The plugin does not write `AGENTS.md`: the protocol and state are delivered to
+the model by the session-start digest, and the full map stays in
+`.dshwolf/anatomy.md` and the `wolf_map` tool.
+
+## Context Management
+
+- **Session digest.** Progressive disclosure: a state-file index (one line per
+  file), the filled STATUS next phase, the top 3 Do-Not-Repeat rules, the
+  OPENWOLF.md protocol body, and frontmatter `always: true` files are injected
+  at session start, capped to a configurable token budget. Section costs are
+  priced with the harness token meter's heuristic when available. The model
+  gets what it needs without reading six files.
+- **Compaction survival.** A `compaction/start` snapshot; after compaction the
+  digest lists the files already modified with a pointer to the action log.
+  Resume and compaction no longer reset tracking.
+- **Staleness detection.** Scans pin the git HEAD; when the HEAD moves or the
+  scan ages out, `wolf_scan` and the dashboard report it, and the agent is told
+  to rescan before trusting the map. A wrong index is never silently trusted.
+- **STATUS.md handoff.** End-of-phase state lives in one small document, so a
+  fresh session reaches productive context in a single read.
+- **Housekeeping reminders.** Sparse cerebrum → use `wolf_learn`; empty
+  buglog → use `wolf_bug`. The plugin nudges, the model feeds the brain.
+- **Rule reinjection.** Every `reinjectionInterval` tool calls re-injects the
+  top 3 Do-Not-Repeat rules (0 = off).
+
+## Project Anatomy
+
+The index is a durable store (`anatomy-index.json`) with a rendered,
+human-readable view (`anatomy.md`). Writers coordinate through a
+cross-process lock, so concurrent hook fires cannot lose entries. Edits made
+to the markdown by hand are detected by content hash and absorbed additively.
+
+Files above 500 estimated tokens also index their top-level symbols:
+
+```
+- `shared.ts` (~3,200 tok)
+  - fn `parseAnatomy` L82-104 (~180 tok)
+  - fn `serializeAnatomy` L106-129 (~200 tok)
+```
+
+Before the agent reads a large file, the hint lists the biggest symbols with
+line ranges so it can fetch one function with offset/limit instead of the
+whole file. Hints are suppressed automatically if the file changed since
+indexing; a stale range is never allowed to misdirect a read. Symbol support
+today: TypeScript, JavaScript, Python, Go, Rust, Java (lezer CST parsing,
+optional dependencies — other languages fall back to the regex heuristic).
+
+## Token Intelligence
+
+Estimates are useful; measurements are trustworthy. The plugin reads real
+usage from the harness token meter (`ctx.tokenMeter`, provider-reported) and
+upserts it into the ledger per session:
+
+```bash
+dshwolf report
+```
+
+```
+token ledger: 12 sessions
+measured (harness token meter): ~1,549,658 tokens
+estimated (heuristic): ~1,420,011 tokens
+current session: ~57,489 tokens
+```
+
+**Measured A/B in DeepSeek Harness** (same 1-read/1-edit task on identical
+3-file fixtures, provider-reported totals):
+
+| Run | Reads | Edits | Billed tokens |
+| --- | --- | --- | --- |
+| with dsh-openwolf | 1 | 1 | 39,164 |
+| without | 1 | 1 | 35,488 |
+| **delta** | | | **+3,676 (+10%)** |
+
+**Reading this honestly**: on a minimal one-read task the plugin is a *net
+overhead* — its fixed costs dominate. The savings mechanism (avoiding
+re-reads, offset/limit reads, map-first navigation) only pays off once a
+session reads multiple files or re-reads the same file. openwolf's field data
+(heuristic estimates) averaged **~65.8% token reduction across 20 projects /
+132 sessions, with 71% of repeated reads caught**. Expect the plugin to
+**break even once a session touches a handful of files or runs long**.
+
+What the plugin adds per session:
+
+| Component | Per | Size |
+| --- | --- | --- |
+| Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
+| 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
+| 2 skill catalog entries | session baseline | ≈ 100 tokens |
+
+For one-shot tiny tasks, consider `digestEnabled: false` / a smaller
+`maxMapBytes`.
+
+## Security
+
+- The dashboard binds to 127.0.0.1 and requires a per-project token
+  (timing-safe comparison) for all API access; the token may live in a
+  `--token-file` (created `chmod 600`) so it never appears on argv.
+- Every dynamic process invocation uses argument arrays; no shell
+  interpolation anywhere.
+- Path traversal guards on all file access.
+- Secret-bearing files (keys, keystores, credential files, `.npmrc`, `.env`
+  and friends) never enter the index, hints, or logs; templates
+  (`.env.example`) stay indexable.
+- A security regression suite runs with `pnpm test`.
+
+## Development
+
+```sh
+pnpm install
+pnpm build        # tsc → lib/
+pnpm test         # node --test, in-process
+```
+
+The package is **erasable TypeScript** with `rewriteRelativeImportExtensions`,
+so `node` can run `src/` directly for tests while `tsc` emits the ESM `lib/`
+for publication. `prepare` builds from source, which is what makes git-based
+installs work. For running a local checkout inside a real harness profile,
+see [Installing from Source](docs/INSTALL-FROM-SOURCE.md).
+
+Release flow: [docs/RELEASING.md](docs/RELEASING.md). CI:
+`.github/workflows/ci.yml` (day-to-day gate) and
+`.github/workflows/release.yml` (tag-triggered npm trusted publishing and
+GitHub Release).

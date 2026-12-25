@@ -4,6 +4,13 @@
 > companion `dshwolf` CLI), not the upstream OpenWolf CLI for Claude Code /
 > Codex / OpenCode / Gemini / Cursor. The upstream OpenWolf is the behavioral
 > reference; none of its code is copied.
+>
+> **Historical snapshot (v0.2 → v0.x design).** Digest rows below (four-source
+> digest, `agent/session-start`, staleness warning) record the v0.2 port. Current
+> behavior: the progressive-disclosure digest (state-file index, filled STATUS,
+> top 3 Do-Not-Repeat rules, protocol, `always: true` files) injected on
+> `agent/created` (legacy `agent/session-start` kept), with no staleness banner.
+> `AGENTS.md` injection was removed in 0.11.0.
 
 Goal: **feature-complete replication of [OpenWolf v2.0.1](https://www.npmjs.com/package/openwolf) on DeepSeek Harness**, implemented natively as DSH plugins (MIT, independent implementation — the reference source is AGPL-3.0 and is used **only to understand the feature set and mechanisms, never copied**).
 

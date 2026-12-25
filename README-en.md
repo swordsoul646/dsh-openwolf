@@ -23,22 +23,31 @@
   <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
   <a href="#what-it-creates"><b>What It Creates</b></a> &nbsp;&middot;&nbsp;
   <a href="#initialize-and-keep-it-fresh"><b>Initialize</b></a> &nbsp;&middot;&nbsp;
-  <a href="#how-it-works"><b>How It Works</b></a> &nbsp;&middot;&nbsp;
-  <a href="#token-intelligence"><b>Token Intelligence</b></a> &nbsp;&middot;&nbsp;
   <a href="#dashboard"><b>Dashboard</b></a> &nbsp;&middot;&nbsp;
   <a href="#commands"><b>Commands</b></a> &nbsp;&middot;&nbsp;
+  <a href="MAINTAIN-en.md"><b>Maintainer Guide</b></a> &nbsp;&middot;&nbsp;
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
 English | [中文](README.md)
 
-> **This is a DeepSeek Harness plugin, not the upstream OpenWolf CLI.**
-> `dsh-openwolf` (npm package `@frankrwu/dsh-openwolf`) runs as a DSH plugin and
-> ships the `dshwolf` command for init/index/diagnostics; it is **not** the
-> [`openwolf`](https://github.com/cytostack/openwolf) command-line tool for
-> Claude Code, Codex, OpenCode, Gemini, Cursor, and other external agents, and it
-> shares neither configuration nor brain directories with it. The feature design
-> follows upstream OpenWolf; the code is an independent MIT implementation.
+> **Terms.** In this README, **dsh-openwolf** is this project (npm
+> `@frankrwu/dsh-openwolf`, repository `swordsoul646/dsh-openwolf`); **upstream**
+> is `hawk2048/dsh-openwolf` (which holds the npm name `dsh-openwolf`);
+> **openwolf** is the CLI tool maintained at
+> [`cytostack/openwolf`](https://github.com/cytostack/openwolf).
+> **dsh-openwolf runs only as a DeepSeek Harness plugin, not as the openwolf
+> CLI** (with the `dshwolf` command for init/index/diagnostics), and shares
+> neither its configuration nor brain directories; the feature design follows
+> openwolf and the code is an independent MIT implementation.
+>
+> **Provenance.** This repository is a fork of upstream
+> [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf) (MIT).
+> Development since then has been continued with DeepSeek, which completed the
+> feature sync with
+> [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 (portable features
+> only; host-specific items are not ported — see
+> [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)).
 
 ---
 
@@ -47,7 +56,7 @@ English | [中文](README.md)
 | The agent rereads a file it already saw (~2,000 tokens) | It reads the one-line description first, or skips the read entirely |
 | Whole-file reads just to find one function | Symbol-level hints give exact line ranges for `offset`/`limit` reads |
 | Context compaction wipes what the session did | A PreCompact snapshot and restore keep the work in context |
-| Every session starts from a cold prompt | A budget-capped session digest preloads goals, known mistakes, recent fixes, and the project map |
+| Every session starts from a cold prompt | A budget-capped session digest carries the state-file index, filled STATUS, top 3 Do-Not-Repeat rules, the protocol, and `always: true` files |
 | No idea where your tokens went | Usage measured from the harness token meter, plus a live local dashboard |
 
 ---
@@ -61,14 +70,15 @@ forgets your corrections between sessions, and loses everything when its
 context window compacts.
 
 dsh-openwolf gives the harness a second brain that fixes all of that —
-inspired by [OpenWolf](https://github.com/cytostack/openwolf), the command-line
+inspired by [openwolf](https://github.com/cytostack/openwolf), the command-line
 tool for Claude Code / Codex / OpenCode and other coding agents — implemented
 from scratch as a **native DeepSeek Harness plugin** (MIT, no code from the AGPL
 reference):
 
-- **Context management.** A budget-capped digest of your project's most
-  valuable state (current goals, known mistakes, fixed bugs, the project map)
-  is injected at every session start. A compaction snapshot plus a
+- **Context management.** A budget-capped progressive digest (state-file index,
+  filled STATUS, top 3 Do-Not-Repeat rules, the protocol, and `always: true`
+  files; the full map is read on demand) is injected at every session start. A
+  compaction snapshot plus a
   compaction-aware restore mean context compaction no longer erases what the
   session already did.
 - **Architecture scaffolding.** A durable, self-healing project index maps
@@ -132,12 +142,10 @@ dshwolf harness status                                # read-only: which profile
 > memory, buglog, ledger) is exactly what the harness reads. But a global
 > `npm install` is invisible to the harness: it only resolves packages
 > declared in your profile's `dependencies` (verified: a global copy is *not*
-> resolvable from the profile's `node_modules`). `dshwolf` no longer edits
-> profiles itself: `harness add` was removed and `init --agent` only prints
-> the matching `dsh plugin` command. Both frontends then work side by side —
-> CLI for humans and cron, plugin for sessions, one shared brain. DSH is the
-> agent platform, so DSH's own plugin management owns "wiring" instead of
-> OpenWolf's hook-file installation.
+> resolvable from the profile's `node_modules`). Both frontends work side by
+> side — CLI for humans and cron, plugin for sessions, one shared brain. Profile
+> wiring is done by DSH's own plugin management (`dsh plugin ...` or
+> Plugins → Add plugin).
 
 Installing from a git URL or a local checkout needs extra build
 authorization — see [Installing from Source](docs/INSTALL-FROM-SOURCE.md) for
@@ -177,15 +185,14 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
 | `archive/` | Old memory rows moved by `memory archive` |
 
-> **Why `.dshwolf/` and not `.wolf/`?** The upstream
-> [OpenWolf](https://github.com/cytostack/openwolf) command-line tool (for
+> **Why `.dshwolf/` and not `.wolf/`?** The
+> [openwolf](https://github.com/cytostack/openwolf) command-line tool (for
 > Claude Code / Codex / OpenCode / Gemini / Cursor and other external agents)
 > uses a `.wolf/` brain. Keeping ours in a separate `.dshwolf/` directory means
 > both independent tools can manage the **same workspace** without overwriting
-> each other's config, ledger, or memory. Migrating from this plugin's old
-> `.wolf/` location (pre-0.9): `mv .wolf .dshwolf`. Migrating from the upstream
-> OpenWolf CLI: `dshwolf import-openwolf`.
-> (The file *formats* follow the OpenWolf behavioral spec — cerebrum,
+> each other's config, ledger, or memory. Migrating from openwolf:
+> `dshwolf import-openwolf`.
+> (The file *formats* follow openwolf's behavioral spec — cerebrum,
 > STATUS, buglog, memory — so a project can adopt either or both brains.)
 
 ## Initialize and Keep It Fresh
@@ -221,137 +228,6 @@ as tools inside a session):
 > brain self-maintaining. Run `dshwolf scan` only when you changed many files
 > outside the harness (e.g. a big `git pull`) and want the map rebuilt
 > immediately.
-
-## How It Works
-
-```
-Session starts
-    |
-The plugin injects a token-budgeted digest: current goals, known mistakes,
-recent bug fixes, project map pointer
-    |
-Agent decides to read a big file
-    |
-The plugin: "auth.ts (~2,900 tok). Symbols: validateToken L82-140 ~450 tok.
-Read with offset/limit to fetch just the part you need."
-    |
-Agent edits files
-    |
-The plugin updates the index under a cross-process lock, logs the action,
-and refreshes the changed file's entry
-    |
-Context compacts mid-session
-    |
-The plugin snapshots state before compaction and re-injects a digest of the
-files already modified, so the agent does not redo finished work
-    |
-Session ends
-    |
-The plugin reads the real token usage from the harness token meter into
-the ledger
-```
-
-The plugin does not write `AGENTS.md`: the protocol and state are delivered to
-the model by the session-start digest, and the full map stays in
-`.dshwolf/anatomy.md` and the `wolf_map` tool.
-
-## Context Management
-
-- **Session digest.** The highest-value state is pushed into the model's
-  context at session start, capped to a configurable token budget. Section
-  costs are priced with the harness token meter's heuristic when available.
-  The model gets what it needs without reading six files.
-- **Compaction survival.** A `compaction/start` snapshot; after compaction the
-  digest lists the files already modified with a pointer to the action log.
-  Resume and compaction no longer reset tracking.
-- **Staleness detection.** Scans pin the git HEAD. If the HEAD moves or the
-  scan ages out, the agent is told to rescan before trusting the map. A wrong
-  index is never silently trusted.
-- **STATUS.md handoff.** End-of-phase state lives in one small document, so a
-  fresh session reaches productive context in a single read.
-- **Housekeeping reminders.** Sparse cerebrum → use `wolf_learn`; empty
-  buglog → use `wolf_bug`. The plugin nudges, the model feeds the brain.
-
-## Project Anatomy
-
-The index is a durable store (`anatomy-index.json`) with a rendered,
-human-readable view (`anatomy.md`). Writers coordinate through a
-cross-process lock, so concurrent hook fires cannot lose entries. Edits made
-to the markdown by hand are detected by content hash and absorbed additively.
-
-Files above 500 estimated tokens also index their top-level symbols:
-
-```
-- `shared.ts` (~3,200 tok)
-  - fn `parseAnatomy` L82-104 (~180 tok)
-  - fn `serializeAnatomy` L106-129 (~200 tok)
-```
-
-Before the agent reads a large file, the hint lists the biggest symbols with
-line ranges so it can fetch one function with offset/limit instead of the
-whole file. Hints are suppressed automatically if the file changed since
-indexing; a stale range is never allowed to misdirect a read. Symbol support
-today: TypeScript, JavaScript, Python, Go, Rust, Java (lezer CST parsing,
-optional dependencies — other languages fall back to the regex heuristic).
-
-## Token Intelligence
-
-Estimates are useful; measurements are trustworthy. The plugin reads real
-usage from the harness token meter (`ctx.tokenMeter`, provider-reported) and
-upserts it into the ledger per session:
-
-```bash
-dshwolf report
-```
-
-```
-token ledger: 12 sessions
-measured (harness token meter): ~1,549,658 tokens
-estimated (heuristic): ~1,420,011 tokens
-current session: ~57,489 tokens
-```
-
-**Measured A/B in DeepSeek Harness** (same 1-read/1-edit task on identical
-3-file fixtures, provider-reported totals):
-
-| Run | Reads | Edits | Billed tokens |
-| --- | --- | --- | --- |
-| with dsh-openwolf | 1 | 1 | 39,164 |
-| without | 1 | 1 | 35,488 |
-| **delta** | | | **+3,676 (+10%)** |
-
-**Reading this honestly**: on a minimal one-read task the plugin is a *net
-overhead* — its fixed costs dominate. The savings mechanism (avoiding
-re-reads, offset/limit reads, map-first navigation) only pays off once a
-session reads multiple files or re-reads the same file. The reference
-project's field data (heuristic estimates) averaged **~65.8% token reduction
-across 20 projects / 132 sessions, with 71% of repeated reads caught**.
-Expect the plugin to **break even once a session touches a handful of files
-or runs long**.
-
-What the plugin adds per session:
-
-| Component | Per | Size |
-| --- | --- | --- |
-| Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
-| 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
-| 2 skill catalog entries | session baseline | ≈ 100 tokens |
-
-For one-shot tiny tasks, consider `digestEnabled: false` / a smaller
-`maxMapBytes`.
-
-## Security
-
-- The dashboard binds to 127.0.0.1 and requires a per-project token
-  (timing-safe comparison) for all API access; the token may live in a
-  `--token-file` (created `chmod 600`) so it never appears on argv.
-- Every dynamic process invocation uses argument arrays; no shell
-  interpolation anywhere.
-- Path traversal guards on all file access.
-- Secret-bearing files (keys, keystores, credential files, `.npmrc`, `.env`
-  and friends) never enter the index, hints, or logs; templates
-  (`.env.example`) stay indexable.
-- A security regression suite runs with `pnpm test`.
 
 ## Bundled Skills
 
@@ -406,7 +282,6 @@ They are grouped by what you are trying to do:
 
 Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 @frankrwu/dsh-openwolf`, or **Plugins → Add plugin** in the DSH GUI.
-`dshwolf harness add` was removed.
 
 **Memory and bugs**
 
@@ -444,8 +319,8 @@ itself, so the CLI is only for humans, scripts, and cron.
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their
 own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
-`dshwolf bug --help`, `dshwolf harness --help` (or just the group name). The
-old `wolf` name still works as an alias.
+`dshwolf bug --help`, `dshwolf harness --help` (or just the group name).
+`wolf` also works as an alias.
 
 ## Requirements
 
@@ -511,13 +386,11 @@ read/write interception, watchers and auto-rescan are skipped without creating a
 **The workspace switch is the trust boundary.** An enabled workspace runs the
 full plugin (including `.dshwolf/OPENWOLF.md` and learned memory content); an
 out-of-scope workspace runs nothing — there is no partial injection or silent
-skip. The upstream protected-runtime/ACL gate (always false on win32) is not
-used.
+skip.
 
 `sessionDigestBudgetTokens`, `rescanIntervalHours`, and `symbolThresholdTokens`
 live only in the plugin settings; `.dshwolf/config.json` keeps per-agent
-`budgets`, `state_budgets`, and `dashboard`. Those three old keys in
-`.dshwolf/config.json` are no longer read.
+`budgets`, `state_budgets`, and `dashboard`.
 
 A later layer can override the whole row by `id`, so deployments keep their
 own defaults.
@@ -526,7 +399,7 @@ own defaults.
 
 - **Measured vs estimated** — measured figures come from the harness token
   meter and are exact; heuristic estimates are a char-ratio approximation.
-- **Multi-agent wiring is N/A** — the upstream OpenWolf CLI hooks external
+- **Multi-agent wiring is N/A** — openwolf hooks external
   agents (Claude Code/Codex/OpenCode/Gemini/Cursor); dsh-openwolf targets
   DeepSeek Harness only (one brain serves every DSH session and subagent) and
   does not host those agents.
@@ -548,28 +421,18 @@ own defaults.
 - **Bash governance** covers `bash` and `winbash` (not PowerShell syntax);
   test/build output is advisory by default, and an original cache pointer is
   emitted only after the cache write succeeds.
-- **The workspace switch is the trust boundary** — an enabled workspace runs
-  the full plugin (including `.dshwolf/OPENWOLF.md` and memory content); an
-  out-of-scope workspace runs nothing, with no partial injection or silent
-  skip, and no upstream protected-runtime/ACL gate (always false on win32).
 - **Digest injection depends on the agent lifecycle** — sessions resumed from
-  a persisted log skip the digest (history is intact, matching OpenWolf's
+  a persisted log skip the digest (history is intact, matching openwolf's
   resume behavior).
 - Found something broken? [File an issue](https://github.com/swordsoul646/dsh-openwolf/issues).
 
-## Development
+## Maintenance and Development
 
-```sh
-pnpm install
-pnpm build        # tsc → lib/
-pnpm test         # node --test, in-process
-```
-
-The package is **erasable TypeScript** with `rewriteRelativeImportExtensions`,
-so `node` can run `src/` directly for tests while `tsc` emits the ESM `lib/`
-for publication. `prepare` builds from source, which is what makes git-based
-installs work. For running a local checkout inside a real harness profile,
-see [Installing from Source](docs/INSTALL-FROM-SOURCE.md).
+The implementation, context management, project anatomy, token measurements,
+security details, and development workflow live in
+[MAINTAIN-en.md](MAINTAIN-en.md). Version alignment with openwolf is in
+[docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md); behavior differences
+from upstream are in [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md).
 
 ## License
 

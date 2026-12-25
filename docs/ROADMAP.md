@@ -29,8 +29,7 @@ verification runs (unit/integration/headless):
    dependencies (lezer), regex stays as fallback.
 4. **Git-correct ignores** — nested `.gitignore` scoping + optional
    `git check-ignore` exact mode.
-5. **Multiple instruction files**, **smarter truncation**, **tool cards**,
-   **background scans**.
+5. **Smarter truncation**, **tool cards**, **background scans**.
 
 ## 3. Architecture
 
@@ -51,7 +50,7 @@ export class OpenWolfService extends Service {
 
   /** Current map for a root (staleness-checked; rescans when stale). */
   map(root: string, opts?: MapQueryOptions): Promise<CodeMap>
-  /** Force a rescan + optional instruction-file injection. */
+  /** Force a rescan. */
   refresh(root: string, opts?: RefreshOptions): Promise<RefreshResult>
   /** Bounded digest for one file. */
   digest(root: string, relPath: string, opts?: DigestOptions): Promise<FileDigest>
@@ -248,7 +247,7 @@ node 20 / 22 / 24, Windows + Ubuntu. Publish job (manual trigger) runs
 | --- | --- | --- |
 | **M1** | §3.1 service seam + tool-row split; §3.2 freshness/watcher + process-exit test; §4 config delta | core |
 | **M2** | §3.3 lezer backend + parity tests | symbols |
-| **M3** | §3.4 nested gitignore/git mode; §3.5 multi-file injection; §3.6 truncation | correctness |
+| **M3** | §3.4 nested gitignore/git mode; §3.6 truncation | correctness |
 | **M4** | §3.7 cards + background scans; §8 CI | polish |
 | **M5** | `v0.2.0-rc.1` → profile verification → `v0.2.0` | release |
 

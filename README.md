@@ -23,21 +23,25 @@
   <a href="#快速开始"><b>快速开始</b></a> &nbsp;&middot;&nbsp;
   <a href="#它会创建什么"><b>它会创建什么</b></a> &nbsp;&middot;&nbsp;
   <a href="#初始化与保持新鲜"><b>初始化</b></a> &nbsp;&middot;&nbsp;
-  <a href="#工作原理"><b>工作原理</b></a> &nbsp;&middot;&nbsp;
-  <a href="#token-智能"><b>Token 智能</b></a> &nbsp;&middot;&nbsp;
   <a href="#仪表盘"><b>仪表盘</b></a> &nbsp;&middot;&nbsp;
   <a href="#命令"><b>命令</b></a> &nbsp;&middot;&nbsp;
+  <a href="MAINTAIN.md"><b>维护文档</b></a> &nbsp;&middot;&nbsp;
   <a href="CHANGELOG.md"><b>变更日志</b></a>
 </p>
 
 [English](README-en.md) | 中文
 
-> **这是 DeepSeek Harness 专用插件，不是上游的 OpenWolf CLI。**
-> `dsh-openwolf`（npm 包 `@frankrwu/dsh-openwolf`）只作为 DSH 插件运行，附带
-> `dshwolf` 命令用于初始化/索引/诊断；它**不是**支持 Claude Code、Codex、
-> OpenCode、Gemini、Cursor 等外部 agent 的
-> [`openwolf`](https://github.com/cytostack/openwolf) 命令行工具，也不与它共享
-> 配置或大脑目录。功能设计参考了上游 OpenWolf，代码是独立的 MIT 实现。
+> **用语。** 本文中 **dsh-openwolf** 指本工程（npm `@frankrwu/dsh-openwolf`，
+> 仓库 `swordsoul646/dsh-openwolf`）；**上游** 指 `hawk2048/dsh-openwolf`（npm
+> 包名 `dsh-openwolf` 由它占用）；**openwolf** 指维护在
+> [`cytostack/openwolf`](https://github.com/cytostack/openwolf) 的 CLI 工具。
+> **dsh-openwolf 只作为 DeepSeek Harness 插件运行，不是 openwolf**（附带
+> `dshwolf` 命令用于初始化/索引/诊断），也不与它共享配置或大脑目录；功能设计
+> 参考 openwolf，代码是独立的 MIT 实现。
+>
+> **源流。** 本仓库 fork 自上游 [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf)（MIT）；
+> 之后由 DeepSeek 完成了与 [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 的功能
+> 同步（可移植部分；宿主专属项不移植，见 [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)）。
 
 ---
 
@@ -46,7 +50,7 @@
 | 模型反复整文件重读（每次 ~2,000 tokens） | 先读一行摘要，或干脆跳过读取 |
 | 为找一个函数整文件读取 | 符号级提示给出精确行号，`offset`/`limit` 定向读 |
 | 上下文压缩抹掉已做的工作 | PreCompact 快照 + 恢复摘要，工作留在上下文里 |
-| 每个会话从冷提示开始 | 预算封顶的会话摘要预载目标、已知错误、最近修复与项目地图 |
+| 每个会话从冷提示开始 | 预算封顶的会话摘要带上状态文件索引、已填写的 STATUS、top 3 Do-Not-Repeat、协议与 `always: true` 文件 |
 | 不知道 token 花在哪 | harness token meter 实测 + 实时本地仪表盘 |
 
 ---
@@ -56,12 +60,13 @@
 编码 agent 很强大，但它们是"盲"的。在打开文件之前，agent 不知道文件里有什么；它分不清 50-token 的配置和 2,000-token 的模块；同一会话里重读同一文件而不自知；跨会话忘记你的纠正；上下文窗口压缩时丢失一切。
 
 dsh-openwolf 给 harness 一个修复这一切的第二大脑——灵感来自
-[OpenWolf](https://github.com/cytostack/openwolf)（面向 Claude Code / Codex /
+[openwolf](https://github.com/cytostack/openwolf)（面向 Claude Code / Codex /
 OpenCode 等编程 agent 的命令行工具），作为 **DeepSeek Harness 原生插件**从零
 实现（MIT，不含 AGPL 参考项目的任何代码）：
 
-- **上下文管理。** 每个会话开始注入一份预算封顶的摘要（当前目标、已知错误、
-  已修复 bug、项目地图）。压缩快照 + 压缩感知恢复意味着上下文压缩不再抹掉
+- **上下文管理。** 每个会话开始注入一份预算封顶的渐进摘要（状态文件索引、
+  已填写的 STATUS、top 3 Do-Not-Repeat、协议与 `always: true` 文件；完整地图
+  按需读取）。压缩快照 + 压缩感知恢复意味着上下文压缩不再抹掉
   会话已完成的工作。
 - **架构脚手架。** 一份持久、自愈的项目索引为每个文件标注描述、token 估算，
   大文件还索引函数与类及其精确行号。agent 导航你的代码库，而不是重新发现它。
@@ -116,10 +121,9 @@ dshwolf harness status                                # 只读查询：哪些 pr
 > 前端——CLI 初始化的内容（地图、STATUS、memory、buglog、账本）正是 harness
 > 读取的内容。但全局 `npm install` 对 harness **不可见**：harness 只解析你
 > profile `dependencies` 里声明的包（已实测：profile `node_modules` 解析不到
-> 全局副本）。`dshwolf` 不再直接改 profile：`harness add` 已移除，
-> `init --agent` 只提示对应的 `dsh plugin` 命令。两个前端并存——CLI 给人和
-> cron 用、插件给会话用，共享同一个大脑。DSH 本身就是 agent 平台，所以
-> "接线"由 DSH 自己的插件管理负责，而不是 OpenWolf 的 hook 文件安装。
+> 全局副本）。两个前端并存——CLI 给人和 cron 用、插件给会话用，共享同一个
+> 大脑。profile 接线由 DSH 自己的插件管理负责（`dsh plugin ...` 或
+> Plugins → Add plugin）。
 
 从 git URL 或本地 checkout 安装需要额外的构建授权——见
 [从源码安装](docs/INSTALL-FROM-SOURCE.md)。
@@ -157,15 +161,14 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
 | `archive/` | `memory archive` 归档的旧记忆行 |
 
-> **为什么用 `.dshwolf/` 而不是 `.wolf/`？** 上游
-> [OpenWolf](https://github.com/cytostack/openwolf) 命令行工具（面向 Claude Code /
+> **为什么用 `.dshwolf/` 而不是 `.wolf/`？** [openwolf](https://github.com/cytostack/openwolf)
+> 命令行工具（面向 Claude Code /
 > Codex / OpenCode / Gemini / Cursor 等外部 agent）使用 `.wolf/` 大脑。我们把
 > 大脑放在独立的 `.dshwolf/` 目录，意味着两个独立工具可以管理**同一个工作区**
-> 而互不覆盖彼此的配置、账本或记忆。从本插件旧位置（0.9 之前）迁移：
-> `mv .wolf .dshwolf`。从**上游 OpenWolf CLI** 迁移：
+> 而互不覆盖彼此的配置、账本或记忆。从 **openwolf** 迁移：
 > `dshwolf import-openwolf`——把 `.wolf/` 的 cerebrum、memory、buglog、
 > STATUS 增量合并进 `.dshwolf/`（内容级去重、先备份、幂等），详见
-> [命令](#命令)。（文件*格式*遵循 OpenWolf 行为规范——cerebrum、STATUS、
+> [命令](#命令)。（文件*格式*遵循 openwolf 行为规范——cerebrum、STATUS、
 > buglog、memory——所以一个项目可以选择任一大脑或两者并用。）
 
 ## 初始化与保持新鲜
@@ -197,119 +200,6 @@ dshwolf harness status                                # 只读查询：哪些 pr
 > **提示**：这些基本都不需要——插件的职责就是让大脑自我维护。只有当你
 > 在 harness 之外改了大量文件（例如一次大 `git pull`）想立刻重建地图时，
 > 才需要跑 `dshwolf scan`。
-
-## 工作原理
-
-```
-会话开始
-    |
-插件注入预算封顶的摘要：当前目标、已知错误、最近 bug 修复、项目地图指针
-    |
-agent 决定读一个大文件
-    |
-插件："auth.ts (~2,900 tok)。符号: validateToken L82-140 ~450 tok。
-用 offset/limit 只取你要的部分。"
-    |
-agent 编辑文件
-    |
-插件在跨进程锁下更新索引、记录动作、刷新被改文件的条目
-    |
-会话中途上下文压缩
-    |
-插件在压缩前快照状态，压缩后重新注入"本会话已改文件"摘要，
-agent 不会重做已完成的工作
-    |
-会话结束
-    |
-插件从 harness token meter 读取真实用量写入账本
-```
-
-插件不写入 `AGENTS.md`：协议与状态由会话启动时的摘要推送给模型，完整地图留在
-`.dshwolf/anatomy.md` 与 `wolf_map` 工具里。
-
-## 上下文管理
-
-- **会话摘要。** 会话开始时把最高价值状态推进模型上下文，按可配置的 token
-  预算封顶（各段成本优先用 harness token meter 的启发式计价）。模型不需要
-  读六个文件就能拿到所需。
-- **压缩幸存。** `compaction/start` 快照；压缩后摘要列出已修改文件并指向
-  动作日志。恢复与压缩不再重置跟踪。
-- **陈旧检测。** 扫描钉住 git HEAD。HEAD 移动或扫描超龄时，agent 会被提示
-  先重扫再信任地图——错误索引绝不会被静默信任。
-- **STATUS.md 交接。** 阶段末状态放在一份小文档里，新会话一次读取即达生产性
-  上下文。
-- **维护提醒。** cerebrum 过少 → 用 `wolf_learn`；buglog 为空 → 用
-  `wolf_bug`。插件提醒，模型喂大脑。
-
-## 项目解剖
-
-索引是持久存储（`anatomy-index.json`）加人类可读渲染（`anatomy.md`）。写入方
-通过跨进程锁协调，并发 hook 触发不丢条目。手改 markdown 会被内容哈希检测并
-**加性吸收**（绝不覆盖）。
-
-超过 500 估算 token 的文件还索引顶层符号：
-
-```
-- `shared.ts` (~3,200 tok)
-  - fn `parseAnatomy` L82-104 (~180 tok)
-  - fn `serializeAnatomy` L106-129 (~200 tok)
-```
-
-在大文件被读取前，提示列出最大的符号及其行号，agent 用 offset/limit 取一个
-函数而不是整个文件。文件在索引后变过则自动抑制提示——过期行号绝不会误导读取。
-当前符号支持：TypeScript、JavaScript、Python、Go、Rust、Java（lezer CST
-解析，可选依赖——其余语言回退正则启发式）。
-
-## Token 智能
-
-估算有用，实测可信。插件从 harness token meter（`ctx.tokenMeter`，
-provider 上报）读取真实用量，按会话写入账本：
-
-```bash
-dshwolf report
-```
-
-```
-token ledger: 12 sessions
-measured (harness token meter): ~1,549,658 tokens
-estimated (heuristic): ~1,420,011 tokens
-current session: ~57,489 tokens
-```
-
-**DeepSeek Harness 实测 A/B**（同一"1 读 1 编辑"任务、同一份 3 文件工作区、
-provider 上报合计）：
-
-| 运行 | 读取 | 编辑 | 计费 tokens |
-| --- | --- | --- | --- |
-| 带 dsh-openwolf | 1 | 1 | 39,164 |
-| 不带 | 1 | 1 | 35,488 |
-| **差值** | | | **+3,676（+10%）** |
-
-**诚实解读**：在"单次读取"的最小任务上，插件是**净开销**——固定成本占优。
-省 token 的机制（避免重复读、offset/limit 定向读、地图优先导航）要等会话读
-多个文件或重复读同一文件时才兑现。原版项目字段数据（启发式估算）平均
-**~65.8% token 下降、拦下 71% 的重复读**。预期：**会话触及多个文件或足够长
-时回本**。
-
-插件每个会话新增什么：
-
-| 组件 | 频次 | 大小 |
-| --- | --- | --- |
-| 会话摘要（+维护提醒） | 会话开始 | ≤ 1,500 tokens（可配） |
-| 10 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
-| 2 条技能目录条目 | 会话基线 | ≈ 100 tokens |
-
-一次性小任务可考虑 `digestEnabled: false` / 调小 `maxMapBytes`。
-
-## 安全
-
-- 仪表盘只绑定 127.0.0.1，所有 API 访问需要逐项目 token（timing-safe
-  比较）；token 可放 `--token-file`（`chmod 600`），不出现在命令行参数里。
-- 所有动态进程调用使用参数数组，任何地方都不做 shell 插值。
-- 所有文件访问都有路径穿越防护。
-- 密钥类文件（keys、keystores、凭据文件、`.npmrc`、`.env` 等）绝不进入索引、
-  提示或日志；模板（`.env.example`）保持可索引。
-- 安全回归套件随 `pnpm test` 运行。
 
 ## 内置技能
 
@@ -350,7 +240,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | `dshwolf find <query>` / `dshwolf find --file <path>` | 按路径/符号/摘要搜索索引（PageRank 加权），或看单文件摘要与符号签名 | 找文件、找符号、看文件摘要 |
 | `dshwolf map [--focus=<terms>] [--budget=N]` | 预算内的聚焦项目总览 | 大仓库快速定位重要文件 |
 | `dshwolf bench [dir]` | 本地零模型成本索引基准（全量扫描 + 增量刷新） | 测量扫描/刷新耗时 |
-| `dshwolf import-openwolf [dir]` | 把已有 OpenWolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 OpenWolf 大脑的项目迁移到 dsh-openwolf |
+| `dshwolf import-openwolf [dir]` | 把已有 openwolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 openwolf 大脑的项目迁移到 dsh-openwolf |
 
 **harness 状态**（只读）
 
@@ -359,7 +249,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | `dshwolf harness status` | 列出 DSH profiles，标出哪些已接 `@frankrwu/dsh-openwolf` | "我哪些 profile 已经装了插件？" |
 
 接线请用 DSH 自己的入口：`dsh plugin --profile <name> add @frankrwu/dsh-openwolf`，
-或在 DSH GUI 里 **Plugins → Add plugin**。`dshwolf harness add` 已移除。
+或在 DSH GUI 里 **Plugins → Add plugin**。
 
 **记忆与 bug**
 
@@ -396,8 +286,8 @@ cron 用的。
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、
-`dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。旧名 `wolf` 仍可
-作为别名使用。
+`dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。`wolf` 也可作为
+别名使用。
 
 ## 环境要求
 
@@ -458,11 +348,11 @@ cron 用的。
 
 **工作区生效开关就是信任边界。** 生效的工作区里插件完整注入并工作（包括
 `.dshwolf/OPENWOLF.md` 与记忆学习到的内容）；未生效的工作区整体停用，不做“部分
-注入”或静默跳过。因此不使用上游在 win32 上恒为 false 的受保护 runtime/ACL 门控。
+注入”或静默跳过。
 
-`sessionDigestBudgetTokens`、`rescanIntervalHours`、`symbolThresholdTokens` 只在
-插件设置里维护；`.dshwolf/config.json` 保留按 agent 的 `budgets`、`state_budgets`
-与 `dashboard` 配置，旧配置中的这三个键不再生效。
+`sessionDigestBudgetTokens`、`rescanIntervalHours`、`symbolThresholdTokens` 在
+插件设置里配置；`.dshwolf/config.json` 承载按 agent 的 `budgets`、`state_budgets`
+与 `dashboard` 配置。
 
 后层可按 `id` 整体覆盖该行，部署方保留自己的默认值。
 
@@ -470,7 +360,7 @@ cron 用的。
 
 - **实测 vs 估算** —— 实测数字来自 harness token meter，精确；启发式估算是
   字符比近似。
-- **多 agent 接线 N/A** —— 上游 OpenWolf CLI 会钩 Claude Code/Codex/
+- **多 agent 接线 N/A** —— openwolf 会钩 Claude Code/Codex/
   OpenCode/Gemini/Cursor 等外部 agent；dsh-openwolf 只面向 DeepSeek Harness
   （一个大脑服务所有 DSH 会话与子代理），不把这些 agent 当作宿主。
 - **cron 引擎自研** —— 每次运行 0 token，有意不接 harness 的模型面向调度器
@@ -482,29 +372,20 @@ cron 用的。
   `duplicateReadMode: deny` 通过 `tools/pre-execute` 在读取前拦截。
 - **导入图是启发式的** —— `find` / `map` 基于 import 解析 + PageRank，不解析
   tsconfig paths、Node package 解析或 Ruby/PHP 导入。
-- **buglog FTS** 在 Node 22.5+ 使用 `node:sqlite`，旧版本回退到子串匹配；
+- **buglog FTS** 在 Node 22.5+ 使用 `node:sqlite`，更早的 Node 回退到子串匹配；
   SQLite unicode61 对中文整段分词不理想，无命中时同样回退子串匹配。
 - **Bash 治理** 覆盖 `bash` 与 `winbash`（不处理 `pwsh` 语法）；测试/构建输出默认
   只建议不替换，原文只在缓存写入成功后给出指针。
-- **工作区生效开关就是信任边界** —— 生效的工作区完整注入并工作（含
-  `.dshwolf/OPENWOLF.md` 与记忆内容）；未生效的工作区整体停用，不做“部分注入”
-  或静默跳过；也不使用上游在 win32 上恒为 false 的受保护 runtime/ACL 门控。
 - **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话跳过摘要（历史
-  完整，与原版 resume 行为一致）。
+  完整，与 openwolf 的 resume 行为一致）。
 - 发现问题？[提交 issue](https://github.com/swordsoul646/dsh-openwolf/issues)。
 
-## 开发
+## 维护与开发
 
-```sh
-pnpm install
-pnpm build        # tsc → lib/
-pnpm test         # node --test，进程内执行
-```
-
-本包是**可擦除 TypeScript** + `rewriteRelativeImportExtensions`：`node` 可
-直接运行 `src/` 做测试，`tsc` 产出发布用的 ESM `lib/`。`prepare` 脚本从源码
-构建，这正是 git 安装能工作的原因。想在真实 harness profile 里跑本地
-checkout，见[从源码安装](docs/INSTALL-FROM-SOURCE.md)。
+实现原理、上下文管理、项目解剖、Token 实测、安全细节与开发流程见
+[MAINTAIN.md](MAINTAIN.md)。与 openwolf 的版本对照见
+[docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md)，与上游的行为差异见
+[docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md)。
 
 ## License
 
