@@ -146,6 +146,57 @@ test('session digest injection is recorded in the token ledger', async () => {
   }
 })
 
+test('resumed blank Session gets the digest; a resumed Session with history does not', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-resume-digest-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    await brain.writeStatus('# STATUS\n\n## 🚀 Next phase\n\nresume work\n')
+    const { app } = await mount(root, { digestEnabled: true })
+
+    const blankInjected: unknown[] = []
+    const blank = {
+      id: 'resumed-blank-agent',
+      session: {
+        id: 'resumed-blank-agent',
+        header: { cwd: root, version: 4 },
+        requestHeader: () => undefined,
+      },
+      options: { model: 'deepseek-flash' },
+      inject(message: unknown) { blankInjected.push(message) },
+    }
+    await app.serial('agent/created', { agent: blank, source: 'resume' })
+    assert.ok(blankInjected.length > 0, 'a resumed blank Session receives the digest')
+    assert.match(JSON.stringify(blankInjected), /<openwolf-protocol>/)
+
+    const historyInjected: unknown[] = []
+    const withHistory = {
+      id: 'resumed-history-agent',
+      session: {
+        id: 'resumed-history-agent',
+        header: { cwd: root, version: 4 },
+        requestHeader: () => ({ version: 1 }),
+      },
+      options: { model: 'deepseek-flash' },
+      inject(message: unknown) { historyInjected.push(message) },
+    }
+    await app.serial('agent/created', { agent: withHistory, source: 'resume' })
+    assert.equal(historyInjected.length, 0, 'a resumed Session with history skips the digest')
+
+    const legacyInjected: unknown[] = []
+    const legacy = {
+      id: 'resumed-legacy-agent',
+      session: { id: 'resumed-legacy-agent', header: { cwd: root, version: 4 } },
+      options: { model: 'deepseek-flash' },
+      inject(message: unknown) { legacyInjected.push(message) },
+    }
+    await app.serial('agent/created', { agent: legacy, source: 'resume' })
+    assert.equal(legacyInjected.length, 0, 'a host without requestHeader keeps the resume skip')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('plugin works without an AGENTS.md pointer: digest and brain bootstrap on session start', async () => {
   const root = await mkdtemp(join(tmpdir(), 'openwolf-no-pointer-'))
   try {

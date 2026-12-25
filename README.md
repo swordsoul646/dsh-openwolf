@@ -413,8 +413,8 @@ dshwolf harness clean --write   # 备份 cordis.patch.yml 后删除
   SQLite unicode61 对中文整段分词不理想，无命中时同样回退子串匹配。
 - **Bash 治理** 覆盖 `bash` 与 `winbash`（不处理 `pwsh` 语法）；测试/构建输出默认
   只建议不替换，原文只在缓存写入成功后给出指针。
-- **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话跳过摘要（历史
-  完整，与 openwolf 的 resume 行为一致）。
+- **摘要注入依赖 agent 生命周期** —— 从持久日志恢复的会话只有已有历史才跳过摘要；
+  空白会话（新会话页在首条消息前创建的持久化会话）仍会收到摘要。
 - 发现问题？[提交 issue](https://github.com/swordsoul646/dsh-openwolf/issues)。
 
 ## 维护与开发

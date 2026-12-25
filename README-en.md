@@ -463,9 +463,10 @@ the `- id: openwolf` config override and never uninstalls upstream
 - **Bash governance** covers `bash` and `winbash` (not PowerShell syntax);
   test/build output is advisory by default, and an original cache pointer is
   emitted only after the cache write succeeds.
-- **Digest injection depends on the agent lifecycle** — sessions resumed from
-  a persisted log skip the digest (history is intact, matching openwolf's
-  resume behavior).
+- **Digest injection depends on the agent lifecycle** — a session resumed from
+  a persisted log skips the digest only when it already has history; a blank
+  persisted session (the New Session page before the first message) still gets
+  it.
 - Found something broken? [File an issue](https://github.com/swordsoul646/dsh-openwolf/issues).
 
 ## Maintenance and Development

@@ -271,6 +271,21 @@ function wolfMessage(text: string, session?: SessionFormatCarrier) {
   })
 }
 
+/**
+ * Whether a Session already has model-visible history.
+ *
+ * DSH persists a blank Session for the New Session page before the first
+ * message, and restoring it announces the Agent as `resume` even though the
+ * Session has never made a model request. Only a recorded `request/header`
+ * proves history is intact. Hosts that do not expose `requestHeader()` keep
+ * the old conservative resume skip.
+ */
+function sessionHasHistory(session: unknown): boolean {
+  const carrier = session as { requestHeader?: () => unknown } | undefined
+  if (typeof carrier?.requestHeader !== 'function') return true
+  return carrier.requestHeader() !== undefined
+}
+
 /** Main plugin: registers the service internals, the brain, hooks, and tools. */
 export function apply(ctx: Context, rawConfig: ConfigRefs) {
   // Upstream `dsh-openwolf` is mutually exclusive with this package: it inserts
@@ -481,7 +496,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         }
         return
       }
-      if (source === 'resume') return // history is intact on resume; no digest needed
+      // A resumed blank Session (the New Session page precedes the first
+      // message) has no history yet, so it still needs the digest. Skip only
+      // when the Session has actually made a model request.
+      if (source === 'resume' && sessionHasHistory(agent.session)) return
       const budget = await brain.digestBudget(agent.options?.model ?? undefined, config.sessionDigestBudgetTokens)
       // Prefer the harness token meter's fixed-density heuristic for digest
       // budgeting when available; the char-ratio default applies otherwise.
