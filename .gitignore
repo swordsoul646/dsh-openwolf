@@ -6,3 +6,4 @@ lib/
 coverage/
 .dshwolf/
 .package.json.readme.bak
+.dsh-super-code/
