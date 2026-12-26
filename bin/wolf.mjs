@@ -5,7 +5,7 @@
  * a running harness by reusing the library (scanner/brain/render/digest).
  * Importable for tests: `main(argv, io)`.
  */
-import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS } from '../lib/brain.js'
+import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, cerebrumSizeStatus } from '../lib/brain.js'
 import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
 import { findEntries, buildFocusedMap } from '../lib/query.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
@@ -115,7 +115,9 @@ const USAGE = `usage: dshwolf <command> [args]
 
   Memory & bugs
     dshwolf bug search <term>     search the buglog
-    dshwolf memory archive [--days=N] [dir]  archive old memory rows with a restore pointer
+    dshwolf memory archive [--days=N] [--keep=N] [dir]  archive old memory rows with a restore pointer
+    dshwolf memory add <section> <entry> [dir]  record a cerebrum entry manually
+    dshwolf memory bug <error> <fix> [--file=<path>] [dir]  record a bug manually
 
   Scheduling & serving
     dshwolf cron add <name> '<expr>' <scan|check> [dir]
@@ -174,11 +176,16 @@ const HELP_USAGE = `usage: dshwolf usage report [--json] [--dir=<dir>]
   Show recorded provider/usage counters from .dshwolf/token-ledger.json,
   grouped by agent/model where recorded. Content-size estimates remain separate.`
 
-const HELP_MEMORY = `usage: dshwolf memory archive [--days=N] [--json] [dir]
+const HELP_MEMORY = `usage:
+  dshwolf memory archive [--days=N] [--keep=N] [--json] [dir]
+  dshwolf memory add <section> <entry> [dir]
+  dshwolf memory bug <error> <fix> [--file=<path>] [dir]
 
-  Move memory.md table rows older than N days (default 30) into
-  .dshwolf/archive/memory-<timestamp>.md, always keeping the latest 20 rows.
-  The live memory.md keeps a pointer to the archive.`
+  archive  Move memory.md table rows older than N days (default 30) into
+           .dshwolf/archive/memory-<timestamp>.md, always keeping the latest
+           M rows (default 20). The live memory.md keeps a pointer to the archive.
+  add      Append a line to cerebrum.md under <section> (manual write path).
+  bug      Append a record to buglog.json (manual write path).`
 
 const HELP_BENCH = `usage: dshwolf bench [dir] [--json]
 
@@ -713,6 +720,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       const state = await brain.readScanState()
       const ledger = await brain.readLedger()
       const buglog = await brain.readBuglog()
+      const cerebrum = cerebrumSizeStatus(await brain.readCerebrum(), await brain.stateBudgetTokens('cerebrum.md'))
       if (rest.includes('--json')) {
         io.out(JSON.stringify({
           dir, digestBudget: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
@@ -720,6 +728,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           lastScanned: state.last_scanned ?? null, gitHead: state.git_head ?? null,
           totalFiles: state.total_files ?? 0, sessions: ledger.lifetime.total_sessions,
           bugs: buglog.bugs.length,
+          cerebrumTokens: cerebrum.tokens, cerebrumBudget: cerebrum.budget, cerebrumOverBudget: cerebrum.overBudget,
         }))
         return 0
       }
@@ -730,6 +739,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           `scan: ${state.last_scanned ?? 'never'}${state.git_head !== undefined ? ` · HEAD ${state.git_head.slice(0, 8)}` : ''} · ${state.total_files ?? 0} files`,
           `ledger: ${ledger.lifetime.total_sessions} sessions`,
           `memory: tracked · buglog: ${buglog.bugs.length} bugs`,
+          `cerebrum: ~${cerebrum.tokens} tokens (budget ${cerebrum.budget})${cerebrum.overBudget ? ' — over budget; consider compressing duplicate/outdated entries' : ''}`,
         ].join('\n'),
       )
       return 0
@@ -813,54 +823,66 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_MEMORY)
         return 0
       }
-      if (sub !== 'archive') {
-        io.err(HELP_MEMORY)
-        return 2
-      }
-      const rawDays = flag(rest, 'days', '30')
-      const days = Number(rawDays)
-      if (!Number.isFinite(days) || days <= 0) {
-        io.err('invalid --days value')
-        return 2
-      }
-      const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1), cwd))
-      const memoryBrain = new WolfBrain(memoryDir, '.dshwolf')
-      await memoryBrain.ensure()
-      const memoryPath = join(memoryBrain.dir, 'memory.md')
-      const text = await memoryBrain.readText(memoryPath)
-      const lines = text.split(/\r?\n/)
-      const rows = lines.map((line, index) => ({ line, index }))
-        .filter(({ line }) => /^\|\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*\|/.test(line))
-      const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
-      const keepLatest = 20
-      const archiveIndexes = new Set()
-      for (let i = 0; i < Math.max(0, rows.length - keepLatest); i++) {
-        const row = rows[i]
-        const match = row.line.match(/^\|\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s*\|/)
-        if (match === null) continue
-        const at = new Date(`${match[1]}T${match[2]}:00`).getTime()
-        if (Number.isFinite(at) && at < cutoff) archiveIndexes.add(row.index)
-      }
-      if (archiveIndexes.size === 0) {
-        if (rest.includes('--json')) io.out(JSON.stringify({ archived: 0, kept: rows.length, archive: null }))
-        else io.out(`no memory rows older than ${days} days (latest ${keepLatest} rows are always preserved)`)
+      if (sub === 'archive') {
+        const rawDays = flag(rest, 'days', '30')
+        const days = Number(rawDays)
+        if (!Number.isFinite(days) || days <= 0) {
+          io.err('invalid --days value')
+          return 2
+        }
+        const rawKeep = flag(rest, 'keep', '20')
+        const keepLatest = Number(rawKeep)
+        if (!Number.isInteger(keepLatest) || keepLatest < 0) {
+          io.err('invalid --keep value')
+          return 2
+        }
+        const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1), cwd))
+        const memoryBrain = new WolfBrain(memoryDir, '.dshwolf')
+        await memoryBrain.ensure()
+        const result = await memoryBrain.archiveMemory({ days, keepLatest })
+        if (result.archived === 0) {
+          if (rest.includes('--json')) io.out(JSON.stringify({ archived: 0, kept: result.kept, archive: null }))
+          else io.out(`no memory rows older than ${days} days (latest ${keepLatest} rows are always preserved)`)
+          return 0
+        }
+        if (rest.includes('--json')) {
+          io.out(JSON.stringify({ archived: result.archived, kept: result.kept, archive: result.archive }))
+        } else {
+          io.out(`archived ${result.archived} memory row(s) → ${result.archive} (kept ${result.kept})`)
+        }
         return 0
       }
-      const archivedLines = rows.filter((row) => archiveIndexes.has(row.index)).map((row) => row.line)
-      const remaining = lines.filter((_, index) => !archiveIndexes.has(index)).join('\n').trimEnd()
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const archiveRel = `.dshwolf/archive/memory-${stamp}.md`
-      const archivePath = join(memoryDir, archiveRel)
-      await mkdir(dirname(archivePath), { recursive: true })
-      await writeFile(archivePath, `# Archived memory (${archivedLines.length} rows, archived ${new Date().toISOString()})\n\n| Time | Action | File(s) | Outcome | ~Tokens |\n|------|--------|---------|---------|--------|\n${archivedLines.join('\n')}\n`, 'utf8')
-      const pointer = `\n<!-- archived ${archivedLines.length} older memory row(s) to ${archiveRel} on ${new Date().toISOString()} -->\n`
-      await writeFile(memoryPath, `${remaining}\n${pointer}`, 'utf8')
-      if (rest.includes('--json')) {
-        io.out(JSON.stringify({ archived: archivedLines.length, kept: rows.length - archivedLines.length, archive: archiveRel }))
-      } else {
-        io.out(`archived ${archivedLines.length} memory row(s) → ${archiveRel} (kept ${rows.length - archivedLines.length})`)
+      if (sub === 'add' || sub === 'bug') {
+        // Manual write path. Positionals after the subcommand are
+        // `<section> <entry> [dir]` or `<error> <fix> [dir]`; `--dir=` wins,
+        // and a third positional is the target directory.
+        const positional = rest.slice(1).filter((a) => !a.startsWith('-'))
+        const targetDir = flag(rest, 'dir', positional.length >= 3 ? resolve(cwd, positional[2]) : cwd)
+        const manualBrain = new WolfBrain(targetDir, '.dshwolf')
+        if (sub === 'add') {
+          const [section, entry] = positional
+          if (section === undefined || entry === undefined) {
+            io.err('usage: dshwolf memory add <section> <entry> [dir]')
+            return 2
+          }
+          await manualBrain.ensure()
+          await manualBrain.appendCerebrum(section, entry)
+          io.out(`learned → ${section}: ${entry}`)
+          return 0
+        }
+        const [error, fix] = positional
+        if (error === undefined || fix === undefined) {
+          io.err('usage: dshwolf memory bug <error> <fix> [--file=<path>] [dir]')
+          return 2
+        }
+        const file = flag(rest, 'file', '')
+        await manualBrain.ensure()
+        const record = await manualBrain.logBug(error, fix, file === '' ? undefined : file)
+        io.out(`bug logged: ${record.error_message} → ${record.fix}`)
+        return 0
       }
-      return 0
+      io.err(HELP_MEMORY)
+      return 2
     }
     case 'bench': {
       if (rest.includes('--help') || rest.includes('-h')) {

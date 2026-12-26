@@ -34,7 +34,7 @@
 export const DEFAULT_BRAIN_DIR = '.dshwolf'
 
 import { mkdir, readFile, writeFile, rename, readdir, unlink, stat, rm } from 'node:fs/promises'
-import { join, dirname, basename, isAbsolute } from 'node:path'
+import { join, dirname, basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CodeMap, ScopeBoundary } from './types.ts'
 import type { CronTask } from './cron.ts'
@@ -232,6 +232,12 @@ export function isSensitiveFile(filePath: string): boolean {
 export function estimateTokens(text: string, type: 'code' | 'prose' | 'mixed' = 'mixed'): number {
   const perToken = type === 'prose' ? 4.2 : type === 'code' ? 3.8 : 4.0
   return Math.max(1, Math.ceil(text.length / perToken))
+}
+
+/** Non-LLM size check for cerebrum.md against its configured state budget. */
+export function cerebrumSizeStatus(text: string, budget: number): { tokens: number; budget: number; overBudget: boolean } {
+  const tokens = estimateTokens(text, 'prose')
+  return { tokens, budget, overBudget: tokens > budget }
 }
 
 /**
@@ -453,6 +459,83 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
     await this.withLock(async () => {
       const path = join(this.dir, 'memory.md')
       await this.writeText(path, `${(await this.readText(path)).trimEnd()}\n${batch.join('')}`)
+    })
+  }
+
+  /** Report whether stale memory rows are eligible for archiving. */
+  async memoryArchiveDue(options: { days?: number; keepLatest?: number; now?: Date } = {}): Promise<{ due: boolean; rows: number; archiveable: number }> {
+    const text = await this.readText(join(this.dir, 'memory.md'))
+    const plan = planMemoryArchive(text, {
+      days: options.days ?? 30,
+      keepLatest: options.keepLatest ?? 20,
+      now: options.now,
+    })
+    return { due: plan.archiveable > 0, rows: plan.rows, archiveable: plan.archiveable }
+  }
+
+  /**
+   * Move stale memory rows into `<brain>/archive/` and leave a restore pointer.
+   * The whole read-modify-write runs under the brain lock; writes are atomic.
+   */
+  async archiveMemory(options: { days?: number; keepLatest?: number; now?: Date } = {}): Promise<{ archived: number; kept: number; archive: string | null }> {
+    const days = options.days ?? 30
+    const keepLatest = options.keepLatest ?? 20
+    return this.withLock(async () => {
+      const memoryPath = join(this.dir, 'memory.md')
+      const text = await this.readText(memoryPath)
+      const plan = planMemoryArchive(text, { days, keepLatest, now: options.now })
+      if (plan.archiveable === 0 || plan.nextText === null) {
+        return { archived: 0, kept: plan.rows, archive: null }
+      }
+      const archivedAt = (options.now ?? new Date()).toISOString()
+      const stamp = archivedAt.replace(/[:.]/g, '-')
+      const archivePath = join(this.dir, 'archive', `memory-${stamp}.md`)
+      await mkdir(dirname(archivePath), { recursive: true })
+      const relativeArchive = relative(this.root, archivePath).replace(/\\/g, '/')
+      const archiveRel = relativeArchive.startsWith('..') || isAbsolute(relativeArchive) ? archivePath : relativeArchive
+      await this.writeText(
+        archivePath,
+        `# Archived memory (${plan.archiveable} rows, archived ${archivedAt})\n\n`
+        + '| Time | Action | File(s) | Outcome | ~Tokens |\n'
+        + '|------|--------|---------|---------|--------|\n'
+        + `${plan.archivedLines.join('\n')}\n`,
+      )
+      const pointer = `\n<!-- archived ${plan.archiveable} older memory row(s) to ${archiveRel} on ${archivedAt} -->\n`
+      await this.writeText(memoryPath, `${plan.nextText}\n${pointer}`)
+      return { archived: plan.archiveable, kept: plan.rows - plan.archiveable, archive: archiveRel }
+    })
+  }
+
+  /**
+   * Archive older `## ✅ Done` entries when STATUS exceeds its state budget.
+   * The newest `keepEntries` top-level Done entries stay live; the rest move to
+   * `<brain>/archive/STATUS-<timestamp>.md` with a restore pointer. The Next
+   * phase and Notes sections are left untouched.
+   */
+  async archiveStatus(options: { keepEntries?: number; budgetTokens?: number; now?: Date } = {}): Promise<{ archived: number; kept: number; archive: string | null }> {
+    const keepEntries = Math.max(0, Math.floor(options.keepEntries ?? 10))
+    return this.withLock(async () => {
+      const statusPath = join(this.dir, 'STATUS.md')
+      const text = await this.readText(statusPath)
+      if (options.budgetTokens !== undefined && estimateTokens(text, 'prose') <= options.budgetTokens) {
+        return { archived: 0, kept: 0, archive: null }
+      }
+      const archivedAt = (options.now ?? new Date()).toISOString()
+      const stamp = archivedAt.replace(/[:.]/g, '-')
+      const archivePath = join(this.dir, 'archive', `STATUS-${stamp}.md`)
+      const relativeArchive = relative(this.root, archivePath).replace(/\\/g, '/')
+      const archiveRel = relativeArchive.startsWith('..') || isAbsolute(relativeArchive) ? archivePath : relativeArchive
+      const plan = planStatusArchive(text, { keepEntries, archiveRel, archivedAt })
+      if (plan.archived === 0 || plan.nextText === null) {
+        return { archived: 0, kept: plan.kept, archive: null }
+      }
+      await mkdir(dirname(archivePath), { recursive: true })
+      await this.writeText(
+        archivePath,
+        `# Archived STATUS Done entries (${plan.archived} entries, archived ${archivedAt})\n\n${plan.archivedText}\n`,
+      )
+      await this.writeText(statusPath, plan.nextText)
+      return { archived: plan.archived, kept: plan.kept, archive: archiveRel }
     })
   }
 
@@ -968,6 +1051,117 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       await rm(lockPath, { recursive: true, force: true }).catch(() => {})
     }
   }
+}
+
+/** A memory-archive plan computed from the current memory.md text. */
+export interface MemoryArchivePlan {
+  /** Total memory rows found. */
+  rows: number
+  /** Rows eligible for archiving. */
+  archiveable: number
+  /** Archived row lines (original text). */
+  archivedLines: string[]
+  /** memory.md content without the archived rows, or null when nothing is archived. */
+  nextText: string | null
+}
+
+/**
+ * Plan which memory rows to archive (pure; no I/O).
+ *
+ * Rows are the `| YYYY-MM-DD HH:MM | ... |` table lines. The latest
+ * `keepLatest` rows are always preserved; among the rest, rows older than
+ * `days` are archived. Timestamps are interpreted in local time, matching the
+ * rows the action log writes.
+ */
+export function planMemoryArchive(
+  text: string,
+  options: { days: number; keepLatest: number; now?: Date },
+): MemoryArchivePlan {
+  const now = options.now ?? new Date()
+  const keepLatest = Math.max(0, Math.floor(options.keepLatest))
+  const lines = text.split(/\r?\n/)
+  const rows = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => /^\|\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*\|/.test(line))
+  const cutoff = now.getTime() - options.days * 24 * 60 * 60 * 1000
+  const archiveIndexes = new Set<number>()
+  for (let i = 0; i < Math.max(0, rows.length - keepLatest); i++) {
+    const row = rows[i]!
+    const match = row.line.match(/^\|\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s*\|/)
+    if (match === null) continue
+    const at = new Date(`${match[1]}T${match[2]}:00`).getTime()
+    if (Number.isFinite(at) && at < cutoff) archiveIndexes.add(row.index)
+  }
+  if (archiveIndexes.size === 0) {
+    return { rows: rows.length, archiveable: 0, archivedLines: [], nextText: null }
+  }
+  const archivedLines = rows.filter((row) => archiveIndexes.has(row.index)).map((row) => row.line)
+  const nextText = lines.filter((_, index) => !archiveIndexes.has(index)).join('\n').trimEnd()
+  return { rows: rows.length, archiveable: archivedLines.length, archivedLines, nextText }
+}
+
+/** A STATUS archive plan computed from the current STATUS.md text. */
+export interface StatusArchivePlan {
+  /** Number of older Done entries archived. */
+  archived: number
+  /** Number of newest Done entries kept live. */
+  kept: number
+  /** Archived Done entries, separated by blank lines. */
+  archivedText: string
+  /** Rewritten STATUS.md, or null when nothing is archived. */
+  nextText: string | null
+}
+
+/**
+ * Plan archiving of older `## ✅ Done` entries (pure; no I/O).
+ *
+ * Done entries are top-level bullets and are newest-first; the newest
+ * `keepEntries` stay live and the rest are archived. The Next phase and Notes
+ * sections are not touched.
+ */
+export function planStatusArchive(
+  text: string,
+  options: { keepEntries: number; archiveRel: string; archivedAt: string },
+): StatusArchivePlan {
+  const keepEntries = Math.max(0, Math.floor(options.keepEntries))
+  const lines = text.split(/\r?\n/)
+  const headingIndex = lines.findIndex((line) => /^## ✅ Done\s*$/.test(line))
+  if (headingIndex === -1) return { archived: 0, kept: 0, archivedText: '', nextText: null }
+  let sectionEnd = lines.length
+  for (let i = headingIndex + 1; i < lines.length; i++) {
+    if (lines[i]!.startsWith('## ')) {
+      sectionEnd = i
+      break
+    }
+  }
+  const body = lines.slice(headingIndex + 1, sectionEnd)
+  const starts: number[] = []
+  for (let i = 0; i < body.length; i++) {
+    if (/^[-*] /.test(body[i]!)) starts.push(i)
+  }
+  if (starts.length <= keepEntries) {
+    return { archived: 0, kept: starts.length, archivedText: '', nextText: null }
+  }
+  const archivedStarts = starts.slice(keepEntries)
+  const archivedEntries = archivedStarts.map((start, index) => {
+    const end = index + 1 < archivedStarts.length ? archivedStarts[index + 1]! : body.length
+    return body.slice(start, end).join('\n').trimEnd()
+  })
+  const archivedText = archivedEntries.join('\n\n')
+  const cut = archivedStarts[0]!
+  const keptBody = body.slice(0, cut)
+  while (keptBody.length > 0 && keptBody[keptBody.length - 1]!.trim() === '') keptBody.pop()
+  const archivedCount = archivedStarts.length
+  const pointer = `<!-- archived ${archivedCount} older Done entr${archivedCount === 1 ? 'y' : 'ies'} to ${options.archiveRel} on ${options.archivedAt} -->`
+  const nextText = [
+    ...lines.slice(0, headingIndex + 1),
+    ...keptBody,
+    '',
+    pointer,
+    '',
+    ...lines.slice(sectionEnd),
+  ].join('\n')
+  return { archived: archivedCount, kept: keepEntries, archivedText, nextText }
 }
 
 /** SHA-256 hex of a string (content identity for anatomy absorption). */

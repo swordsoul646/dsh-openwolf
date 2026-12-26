@@ -5,6 +5,65 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Added
+
+- **Memory write modes.** `memoryWriteMode` (`auto` | `approve` | `manual`):
+  `approve` asks through DSH's native approval flow before `wolf_learn` /
+  `wolf_bug` writes; `manual` blocks model writes and points at the new manual
+  CLI path (`dshwolf memory add` / `dshwolf memory bug`), which can be run in
+  DSH via `/wolf-cli`. `wolf_bug` search stays allowed in every mode. Manual
+  mode also tells the model in the session digest and skips the housekeeping
+  reminders that nudge it to write.
+- **Automatic memory archiving.** `memoryAutoArchive` (default on) checks for
+  stale `memory.md` rows silently at first-turn start and archives them at the
+  end of the first turn (`turn/end`). Rows older than `memoryArchiveDays`
+  (default 30) move to `.dshwolf/archive/`; the newest `memoryArchiveKeep`
+  (default 20) rows are always kept, with a restore pointer left in
+  `memory.md`. If the first turn does not end normally, the next session's
+  first turn end retries. The archive logic now lives in `WolfBrain` and is shared by the
+  plugin and CLI; `memory archive` gains `--keep=N`.
+- **STATUS Done archiving.** `statusAutoArchive` (default on) archives older
+  `## ✅ Done` entries when `STATUS.md` exceeds its state budget
+  (`state_budgets['STATUS.md']`, default 1000 tokens) on the next `wolf_status`
+  write. The newest `statusArchiveKeep` (default 10) Done entries stay live;
+  older ones move to `.dshwolf/archive/STATUS-<timestamp>.md` with a restore
+  pointer. `## 🚀 Next phase` and `## 🧭 Notes` are untouched. The `wolf_status`
+  result reports the archived count and path.
+- **Cerebrum size check (non-LLM).** The threshold is the new plugin setting
+  `cerebrumWarnTokens` (default 2000 tokens; `0` falls back to the workspace
+  `state_budgets['cerebrum.md']`). When `cerebrum.md` exceeds it, the session
+  digest adds a `## Memory pressure` reminder telling the model to ask the user
+  to compress it; `wolf_report` and `wolf_learn` use the same threshold and
+  report the warning. Nothing is trimmed or rewritten automatically. The
+  settings page exposes the field, and `dshwolf status` reports the cerebrum
+  size against the workspace `state_budgets`.
+- **Settings.** The plugin settings page exposes the four new memory fields, the
+  STATUS digest cap, the STATUS archive fields, and the cerebrum warning
+  threshold.
+
+### Changed
+
+- `dshwolf memory archive` now uses the shared brain archive core and accepts
+  `--keep=N` (previously fixed at 20).
+- `dshwolf memory` also supports `add <section> <entry> [dir]` and
+  `bug <error> <fix> [--file=<path>] [dir]` for manual writes.
+
+### Fixed
+
+- **Do-Not-Repeat ordering.** `appendCerebrum` prepends new entries to the
+  section, but the session digest and rule reinjection took the last three
+  bullets, so they injected the **oldest** rules. `extractTopRules` now takes
+  the first three (newest), with a regression test covering the append →
+  digest path.
+- **STATUS digest cap.** The STATUS `## 🚀 Next phase` section now has its own
+  token cap (`statusDigestBudgetTokens`, default 600) inside the total digest
+  budget. Over-limit text is truncated with an ellipsis instead of the whole
+  section being dropped, and it can no longer crowd out the protocol or the
+  Do-Not-Repeat rules. Set `0` to use only the total budget. The settings page
+  and both READMEs document the new field.
+
 ## [0.13.1] — 2026-12-26
 
 ### Fixed

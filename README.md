@@ -149,7 +149,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | 领域 | 内容 |
 |---|---|
 | 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
-| 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存 |
+| 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存、旧记忆自动归档（首轮对话开始检测/结束执行）、STATUS Done 自动归档（wolf_status 写入时）、cerebrum 超限提醒（摘要/wolf_report/status） |
 | CLI 命令 | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
 | 斜杠命令（DSH 内） | `/wolf-cli <args>`：在会话工作区里直接运行 dshwolf CLI，输出只显示在界面、不进模型上下文 |
 | 仪表盘 | 实时本地面板：token、上下文健康、anatomy、活动、cron |
@@ -176,7 +176,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | `.gitignore` | 仅在首次创建 `.dshwolf/` 时生成，让 brain 默认保持未跟踪；之后用户修改或删除都不会被改回，团队共享时可直接改写/删除它 |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
-| `archive/` | `memory archive` 归档的旧记忆行 |
+| `archive/` | `memory archive`、旧记忆自动归档、STATUS Done 归档移入的文件 |
 
 > **为什么用 `.dshwolf/` 而不是 `.wolf/`？** [openwolf](https://github.com/cytostack/openwolf)
 > 命令行工具（面向 Claude Code /
@@ -200,7 +200,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
 - **会话开始摘要**：每个新会话注入预算封顶的渐进摘要（状态文件索引、真正填写的
   STATUS、top 3 Do-Not-Repeat、`always: true` 文件与 OPENWOLF.md 协议内容）；
-  扫描新鲜度由 `wolf_scan` 报告。
+  STATUS 的 Next phase 另有独立 token 限额，超出截断；扫描新鲜度由 `wolf_scan` 报告。
 
 想要显式控制时，一切都是一条命令（会话内也有对应工具）：
 
@@ -274,7 +274,9 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
 | `dshwolf bug search <term>` | 搜索 `.dshwolf/buglog.json` | 重新排查可能已修复的问题之前 |
-| `dshwolf memory archive [--days=N] [dir]` | 把超过 N 天的 memory 行移入 `.dshwolf/archive/`，保留最新 20 行并留下恢复指针 | 记忆日志过长时 |
+| `dshwolf memory archive [--days=N] [--keep=N] [dir]` | 把超过 N 天的 memory 行移入 `.dshwolf/archive/`，保留最新 M 行（默认 20）并留下恢复指针 | 记忆日志过长时 |
+| `dshwolf memory add <section> <entry> [dir]` | 手动追加一条 cerebrum 记忆（`memoryWriteMode: manual` 时用） | 想自己决定记什么 |
+| `dshwolf memory bug <error> <fix> [--file=<path>] [dir]` | 手动追加一条 bug 修复记录 | 同上 |
 | `dshwolf register [dir]` | 把工作区加进全局项目注册表 | 让 `dshwolf update` 覆盖你所有项目 |
 | `dshwolf unregister [dir]` | 从注册表移除 | 清理 |
 | `dshwolf update` | 备份 + 重扫所有已注册工作区 | 一次性刷新所有已索引项目 |
@@ -342,6 +344,13 @@ cron 用的。
     workspaces: []            # 工作区根目录路径（回退用；设置页勾选时会自动写入，支持 ~ 与带引号粘贴）
     workspaceIds: []          # DSH 工作区 ID 列表（优先于路径列表；设置页勾选时与路径一起写入）
     workspaceMemory: auto     # auto（多文件夹时创建总记忆）| always | never
+    memoryWriteMode: auto     # auto | approve（写入前确认）| manual（仅手动）
+    memoryAutoArchive: true   # 首轮对话结束自动归档旧 memory 行
+    memoryArchiveDays: 30     # 归档阈值（天）
+    memoryArchiveKeep: 20     # 至少保留最新行数
+    statusAutoArchive: true   # STATUS 超预算时自动归档旧 Done
+    statusArchiveKeep: 10     # 保留最新 Done 条数
+    cerebrumWarnTokens: 2000  # cerebrum 超限提醒阈值（0=用工作区预算）
     maxMapBytes: 16384        # wolf_map 返回地图文本的上限（字节）
     maxFileBytes: 65536       # 超过此大小的文件只列不读
     maxFiles: 4000            # 每个工作区扫描文件数上限
@@ -350,6 +359,7 @@ cron 用的。
     symbols: true             # 提取顶层符号
     symbolBackend: auto       # auto | regex | lezer（CST 解析）
     sessionDigestBudgetTokens: 1500   # 注入的会话摘要 token 上限
+    statusDigestBudgetTokens: 600     # STATUS Next phase 的独立上限（0 = 不额外限制）
     rescanIntervalHours: 6    # 重扫警告前的陈旧窗口
     symbolThresholdTokens: 500        # 超过此 token 数的文件给符号行号提示
     digestEnabled: true       # 会话开始时注入会话摘要
@@ -364,6 +374,17 @@ cron 用的。
     bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # 每 N 分钟自动重扫缓存根（0 = 关）
 ```
+
+### 记忆写入与自动归档
+
+- `memoryWriteMode` 控制模型能不能写长期记忆：
+  - `auto`（默认）：模型可随时调用 `wolf_learn` / `wolf_bug` 写入。
+  - `approve`：每次写入前弹出 DSH 原生审批，由你确认或拒绝。
+  - `manual`：禁止模型写入；由你用 `/wolf-cli memory add <section> <entry>`、`/wolf-cli memory bug <error> <fix>`，或直接编辑 `.dshwolf/cerebrum.md` / `buglog.json` 记录。`wolf_bug` 的搜索仍然可用。
+- `memoryAutoArchive`（默认开启）只归档 `memory.md` 的旧动作行：首轮对话开始时只做一次无输出的到期检测，首轮对话结束时执行；把超过 `memoryArchiveDays`（默认 30）天的行移入 `.dshwolf/archive/`，始终保留最新 `memoryArchiveKeep`（默认 20）行，并在 `memory.md` 留恢复指针。如果首轮对话没有正常结束（例如异常退出），下次会话的首轮对话结束时会重试。
+- `statusAutoArchive`（默认开启）：`STATUS.md` 超过 `state_budgets['STATUS.md']`（默认 1000 tokens）时，在下一次 `wolf_status` 写入后把超出 `statusArchiveKeep`（默认 10）的旧 `## ✅ Done` 条目移入 `.dshwolf/archive/STATUS-<timestamp>.md`，保留最新 N 条与恢复指针；`## 🚀 Next phase` 和 `## 🧭 Notes` 不动。
+- cerebrum 大小检查（非 LLM）：阈值是插件设置 `cerebrumWarnTokens`（默认 2000 tokens；0 = 回退到 `.dshwolf/config.json` 的 `state_budgets['cerebrum.md']`）。超限时新会话摘要加 `## Memory pressure` 提醒模型让你压缩；`wolf_report` 和 `wolf_learn` 使用同一阈值并提示。只提醒，不自动裁剪/改写。`dshwolf status` 也显示 cerebrum 大小（按工作区 `state_budgets`）。
+- `cerebrum.md` / `buglog.json` 目前没有自动裁剪；cerebrum 已压缩一次，后续压缩工具待定。
 
 ### 工作区生效范围
 

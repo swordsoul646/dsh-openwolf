@@ -174,7 +174,7 @@ that path.
 | Area | What's there |
 |---|---|
 | In-session tools | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
-| Automatic behavior | session-start digest, repeated-read warnings, symbol line-range hints, write action log, compaction survival |
+| Automatic behavior | session-start digest, repeated-read warnings, symbol line-range hints, write action log, compaction survival, old-memory auto-archive (checked at first-turn start, run at first-turn end), STATUS Done auto-archive (on wolf_status write), cerebrum over-budget reminder (digest/wolf_report/status) |
 | CLI commands | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
 | Slash command (in DSH) | `/wolf-cli <args>`: run the dshwolf CLI in the session workspace; output stays in the UI and never enters model context |
 | Dashboard | live local panel: tokens, context health, anatomy, activity, cron |
@@ -202,7 +202,7 @@ The first scan creates a `.dshwolf/` directory in your workspace (the name is fi
 | `.gitignore` | Generated only when the `.dshwolf/` directory is first created so the brain stays untracked by default; a user-edited or deliberately removed `.gitignore` is never rewritten, so teams can share the brain directly |
 | `OPENWOLF.md` | The operating protocol your agents follow |
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
-| `archive/` | Old memory rows moved by `memory archive` |
+| `archive/` | Old memory rows moved by `memory archive` or auto-archive, and archived STATUS Done entries |
 
 > **Why `.dshwolf/` and not `.wolf/`?** The
 > [openwolf](https://github.com/cytostack/openwolf) command-line tool (for
@@ -227,8 +227,9 @@ its first use in a workspace and rescans automatically:
   `anatomy.md` stay fresh while you work.
 - **Session-start digest**: every new session gets a budget-capped progressive
   digest (state-file index, filled STATUS, top 3 Do-Not-Repeat rules,
-  `always: true` files, and the OPENWOLF.md protocol); scan freshness is
-  reported by `wolf_scan`.
+  `always: true` files, and the OPENWOLF.md protocol); the STATUS next-phase
+  section has its own token cap and is truncated when over it; scan freshness
+  is reported by `wolf_scan`.
 
 When you do want explicit control, everything is one command (also available
 as tools inside a session):
@@ -308,7 +309,9 @@ Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 | Command | What it does | When to use it |
 |---|---|---|
 | `dshwolf bug search <term>` | Search `.dshwolf/buglog.json` | Before re-debugging something that may already be fixed |
-| `dshwolf memory archive [--days=N] [dir]` | Move older memory rows into `.dshwolf/archive/`, keeping the latest 20 and a restore pointer | When the memory log grows long |
+| `dshwolf memory archive [--days=N] [--keep=N] [dir]` | Move older memory rows into `.dshwolf/archive/`, keeping the latest M rows (default 20) and a restore pointer | When the memory log grows long |
+| `dshwolf memory add <section> <entry> [dir]` | Append a cerebrum entry manually (for `memoryWriteMode: manual`) | When you want to decide what is remembered |
+| `dshwolf memory bug <error> <fix> [--file=<path>] [dir]` | Append a bug-fix record manually | Same |
 | `dshwolf register [dir]` | Add the workspace to the global project registry | Enables `dshwolf update` across all your projects |
 | `dshwolf unregister [dir]` | Remove it from the registry | Cleanup |
 | `dshwolf update` | Backup + rescan every registered workspace | Refresh all indexed projects at once |
@@ -382,6 +385,13 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     workspaces: []            # workspace root paths (fallback; written by the settings checklist; ~ and quoted pastes accepted)
     workspaceIds: []          # DSH workspace ids (preferred over paths; written together with paths by the settings checklist)
     workspaceMemory: auto     # auto (when the workspace has 2+ folders) | always | never
+    memoryWriteMode: auto     # auto | approve (ask before each write) | manual (user-only writes)
+    memoryAutoArchive: true   # auto-archive old memory rows at the end of the first turn
+    memoryArchiveDays: 30     # archive rows older than this many days
+    memoryArchiveKeep: 20     # always keep at least the newest N rows
+    statusAutoArchive: true   # archive older STATUS Done entries when over budget
+    statusArchiveKeep: 10     # newest Done entries kept
+    cerebrumWarnTokens: 2000  # cerebrum warning threshold (0 = workspace budget)
     maxMapBytes: 16384        # cap on the map text returned by wolf_map (bytes)
     maxFileBytes: 65536       # files larger than this are listed, not opened
     maxFiles: 4000            # hard cap on scanned files per workspace
@@ -390,6 +400,7 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     symbols: true             # extract top-level symbols
     symbolBackend: auto       # auto | regex | lezer (CST parsing)
     sessionDigestBudgetTokens: 1500   # cap on the injected session digest
+    statusDigestBudgetTokens: 600     # extra cap for the STATUS next phase (0 = total budget only)
     rescanIntervalHours: 6    # staleness window before a rescan warning
     symbolThresholdTokens: 500        # files above this get symbol line-range hints
     digestEnabled: true       # inject the session digest on session start
@@ -404,6 +415,17 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     bashOutputMinSavingsRatio: 0.3
     autoRescanMinutes: 0      # auto-rescan cached roots every N minutes (0 = off)
 ```
+
+### Memory writes and auto-archive
+
+- `memoryWriteMode` controls whether the model may write long-term memory:
+  - `auto` (default): the model may call `wolf_learn` / `wolf_bug` at any time.
+  - `approve`: every write asks for approval through DSH's native prompt.
+  - `manual`: the model cannot write; record entries yourself with `/wolf-cli memory add <section> <entry>` or `/wolf-cli memory bug <error> <fix>`, or by editing `.dshwolf/cerebrum.md` / `buglog.json`. Searching with `wolf_bug` still works.
+- `memoryAutoArchive` (on by default) only archives old `memory.md` action rows: a cheap, silent due-check runs at first-turn start, and the archive runs at the end of the first turn (`turn/end`). Rows older than `memoryArchiveDays` (default 30) move to `.dshwolf/archive/`; the newest `memoryArchiveKeep` (default 20) rows always stay, and `memory.md` keeps a restore pointer. If the first turn does not end normally (for example an abrupt exit), the next session's first turn end retries.
+- `statusAutoArchive` (on by default): when `STATUS.md` exceeds `state_budgets['STATUS.md']` (default 1000 tokens), the next `wolf_status` write moves `## ✅ Done` entries beyond `statusArchiveKeep` (default 10) to `.dshwolf/archive/STATUS-<timestamp>.md`, keeping the newest N and a restore pointer; `## 🚀 Next phase` and `## 🧭 Notes` stay untouched.
+- cerebrum size check (non-LLM): the threshold is the plugin setting `cerebrumWarnTokens` (default 2000 tokens; 0 = fall back to the workspace `state_budgets['cerebrum.md']`). When over, a new session's digest adds a `## Memory pressure` reminder telling the model to ask you to compress it; `wolf_report` and `wolf_learn` use the same threshold and report the warning. Reminder only — nothing is auto-trimmed or rewritten. `dshwolf status` also shows the cerebrum size against the workspace `state_budgets`.
+- `cerebrum.md` / `buglog.json` have no automatic trimming yet; cerebrum was compressed once, and a compression tool is still open.
 
 ### Workspace activation
 

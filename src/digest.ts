@@ -16,7 +16,8 @@ import { execFile } from 'node:child_process'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { estimateTokens, type WolfBrain } from './brain.ts'
+import { estimateTokens, cerebrumSizeStatus, type WolfBrain } from './brain.ts'
+import type { MemoryWriteMode } from './memory-policy.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -64,7 +65,11 @@ export function parseFrontmatter(markdown: string): Frontmatter {
   return { meta, body: lines.slice(end + 1).join('\n').replace(/^\r?\n/, '') }
 }
 
-/** Top Do-Not-Repeat bullets (most recent last), after stripping frontmatter. */
+/**
+ * Top Do-Not-Repeat bullets (most recent first), after stripping frontmatter.
+ * `WolfBrain.appendCerebrum` prepends new entries to the section, so the
+ * newest rules are the first bullets, not the last.
+ */
 export function extractTopRules(markdown: string, max = 3): string[] {
   const dnr = extractSection(parseFrontmatter(markdown).body, /^## Do-Not-Repeat/)
   if (dnr === '') return []
@@ -72,7 +77,7 @@ export function extractTopRules(markdown: string, max = 3): string[] {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.startsWith('- ') || line.startsWith('* '))
-    .slice(-max)
+    .slice(0, max)
 }
 
 const STATE_FILE_DESCRIPTIONS: Record<string, string> = {
@@ -151,8 +156,18 @@ export type TokenEstimator = (text: string) => number
 
 const charRatioEstimator: TokenEstimator = (text) => estimateTokens(text, 'prose')
 
+/** Default extra cap for the STATUS next-phase section inside the digest (tokens). */
+export const DEFAULT_STATUS_DIGEST_BUDGET_TOKENS = 600
+
 /** Build the budget-capped progressive-disclosure session digest. */
-export async function buildSessionDigest(brain: WolfBrain, budget: number, estimate: TokenEstimator = charRatioEstimator): Promise<string> {
+export async function buildSessionDigest(
+  brain: WolfBrain,
+  budget: number,
+  estimate: TokenEstimator = charRatioEstimator,
+  memoryWriteMode: MemoryWriteMode = 'auto',
+  statusBudget: number = DEFAULT_STATUS_DIGEST_BUDGET_TOKENS,
+  cerebrumBudget?: number,
+): Promise<string> {
   const parts: string[] = []
   let used = 0
   const tryAdd = (text: string): void => {
@@ -181,6 +196,31 @@ export async function buildSessionDigest(brain: WolfBrain, budget: number, estim
     if (lo > 0) {
       const slice = `${text.slice(0, lo).trimEnd()}\n…`
       if (estimate(slice) <= remaining) {
+        parts.push(slice)
+        used += estimate(slice)
+      }
+    }
+  }
+  /** Add text, truncating it (with an ellipsis) to at most `limit` tokens. */
+  const addTruncatedTo = (text: string, limit: number): void => {
+    if (text === '' || limit <= 0) return
+    const cost = estimate(text)
+    if (cost <= limit) {
+      parts.push(text)
+      used += cost
+      return
+    }
+    let lo = 0
+    let hi = text.length
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      const candidate = `${text.slice(0, mid).trimEnd()}\n…`
+      if (estimate(candidate) <= limit) lo = mid
+      else hi = mid - 1
+    }
+    if (lo > 0) {
+      const slice = `${text.slice(0, lo).trimEnd()}\n…`
+      if (estimate(slice) <= limit) {
         parts.push(slice)
         used += estimate(slice)
       }
@@ -220,6 +260,20 @@ export async function buildSessionDigest(brain: WolfBrain, budget: number, estim
     tryAdd(`## Project memory (read on demand)\n${indexLines.join('\n')}`)
   }
 
+  // Non-LLM memory-pressure check: when cerebrum.md exceeds its configured
+  // state budget, remind the model to tell the user to compress it. Nothing is
+  // trimmed or rewritten here; this is only a local size check.
+  const cerebrumState = stateFiles.find((s) => s?.file === 'cerebrum.md')
+  if (cerebrumState !== undefined && cerebrumState !== null) {
+    const budget = cerebrumBudget !== undefined && cerebrumBudget > 0
+      ? cerebrumBudget
+      : await brain.stateBudgetTokens('cerebrum.md')
+    const size = cerebrumSizeStatus(cerebrumState.text, budget)
+    if (size.overBudget) {
+      tryAdd(`## Memory pressure\n⚠ .dshwolf/cerebrum.md is ~${size.tokens} tokens (budget ${size.budget}); tell the user to compress it (merge duplicate/outdated entries).`)
+    }
+  }
+
   // The operating protocol is injected directly from the workspace file. The
   // trust boundary is the user's per-workspace enablement in the plugin
   // settings (workspace-scope.ts): an enabled workspace runs the full plugin,
@@ -232,15 +286,31 @@ export async function buildSessionDigest(brain: WolfBrain, budget: number, estim
     if (protocol !== '') addTruncated(`<openwolf-protocol>\n${protocol}\n</openwolf-protocol>`)
   }
 
+  // In manual mode the operating protocol still mentions the write tools;
+  // tell the model not to call them so it does not burn turns on refusals.
+  if (memoryWriteMode === 'manual') {
+    addTruncated(
+      '## Memory writes are manual\n'
+      + 'Do not call wolf_learn or wolf_bug to write memory; the user records memory explicitly '
+      + 'with `/wolf-cli memory add ...` / `/wolf-cli memory bug ...` or by editing `.dshwolf/`. '
+      + 'Searching existing bugs with wolf_bug (no `error`) still works.',
+    )
+  }
+
   // STATUS next-phase only when someone actually filled it in.
   const statusState = stateFiles.find((s) => s?.file === 'STATUS.md')
   if (statusState !== undefined && statusState !== null) {
     const statusSection = extractSection(parseFrontmatter(statusState.text).body, /^## 🚀/)
-    if (isFilledStatus(statusSection)) tryAdd(statusSection)
+    if (isFilledStatus(statusSection)) {
+      // Give STATUS its own cap so it cannot crowd out the protocol or the
+      // Do-Not-Repeat rules, and truncate instead of dropping the whole
+      // section when it exceeds the remaining total budget.
+      const statusLimit = statusBudget > 0 ? Math.min(statusBudget, budget - used) : budget - used
+      addTruncatedTo(statusSection, statusLimit)
+    }
   }
 
   // Top 3 Do-Not-Repeat rules, verbatim.
-  const cerebrumState = stateFiles.find((s) => s?.file === 'cerebrum.md')
   if (cerebrumState !== undefined && cerebrumState !== null) {
     const rules = extractTopRules(cerebrumState.text, 3)
     if (rules.length > 0) {
@@ -262,7 +332,10 @@ export async function buildSessionDigestWithWarning(
   budget: number,
   rescanIntervalHours: number,
   estimate: TokenEstimator = charRatioEstimator,
+  memoryWriteMode: MemoryWriteMode = 'auto',
+  statusBudget: number = DEFAULT_STATUS_DIGEST_BUDGET_TOKENS,
+  cerebrumBudget?: number,
 ): Promise<string> {
   void rescanIntervalHours
-  return buildSessionDigest(brain, budget, estimate)
+  return buildSessionDigest(brain, budget, estimate, memoryWriteMode, statusBudget, cerebrumBudget)
 }

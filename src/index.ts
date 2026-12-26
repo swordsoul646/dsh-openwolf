@@ -37,18 +37,19 @@ import {
 } from './scanner.ts'
 import { renderMap } from './render.ts'
 import {
-  WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens,
+  WolfBrain, isSensitiveFile, DEFAULT_BRAIN_DIR, estimateTokens, cerebrumSizeStatus,
   DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SYMBOL_THRESHOLD_TOKENS,
 } from './brain.ts'
 import {
   buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, extractTopRules, extractSection,
-  type TokenEstimator,
+  DEFAULT_STATUS_DIGEST_BUDGET_TOKENS, type TokenEstimator,
 } from './digest.ts'
 import { applyImportGraph } from './query.ts'
 import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
 import { registerWolfCliCommand, type WolfCliCommandsService } from './cli-command.ts'
+import { memoryWriteGate, type MemoryWriteMode } from './memory-policy.ts'
 import type { CodeMap, FileEntry, ScanOptions, ScopeBoundary, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 import {
@@ -101,6 +102,14 @@ export interface Config {
   brainEnabled: boolean
   /** Cap on the injected session digest (tokens). */
   sessionDigestBudgetTokens: number
+  /** Extra cap for the STATUS next-phase section inside the digest (tokens; 0 = total budget only). */
+  statusDigestBudgetTokens: number
+  /** Archive older STATUS Done entries when the file exceeds its state budget. */
+  statusAutoArchive: boolean
+  /** Newest Done entries kept live when archiving STATUS. */
+  statusArchiveKeep: number
+  /** Token threshold for the cerebrum size reminder (0 = use the per-workspace state budget). */
+  cerebrumWarnTokens: number
   /** Anatomy scan freshness window (hours) before a staleness warning. */
   rescanIntervalHours: number
   /** Files above this estimated token count get symbol-level read hints. */
@@ -143,6 +152,14 @@ export interface Config {
    * disables it.
    */
   workspaceMemory: WorkspaceMemoryMode
+  /** How model-issued memory writes are gated: auto, approve, or manual. */
+  memoryWriteMode: MemoryWriteMode
+  /** Auto-archive stale memory.md rows when a session ends. */
+  memoryAutoArchive: boolean
+  /** Archive memory rows older than this many days. */
+  memoryArchiveDays: number
+  /** Always keep at least this many most recent memory rows. */
+  memoryArchiveKeep: number
 }
 
 /**
@@ -167,6 +184,10 @@ export const Config: Schema<any, any> = Schema.object({
   sortBy: Schema.union(['path', 'size']).default('path').volatile(),
   brainEnabled: Schema.boolean().default(true).volatile(),
   sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(DEFAULT_SESSION_DIGEST_BUDGET_TOKENS).volatile(),
+  statusDigestBudgetTokens: Schema.number().min(0).max(1 << 15).default(DEFAULT_STATUS_DIGEST_BUDGET_TOKENS).volatile(),
+  statusAutoArchive: Schema.boolean().default(true).description('Archive older STATUS Done entries when the file exceeds its state budget.').volatile(),
+  statusArchiveKeep: Schema.number().min(1).max(1000).default(10).description('Newest Done entries kept live when archiving STATUS.').volatile(),
+  cerebrumWarnTokens: Schema.number().min(0).max(1 << 15).default(2000).description('Token threshold for the cerebrum size reminder (0 = use the per-workspace state_budgets["cerebrum.md"]).').volatile(),
   rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(DEFAULT_RESCAN_INTERVAL_HOURS).volatile(),
   symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(DEFAULT_SYMBOL_THRESHOLD_TOKENS).volatile(),
   digestEnabled: Schema.boolean().default(true).volatile(),
@@ -186,6 +207,10 @@ export const Config: Schema<any, any> = Schema.object({
   workspaces: Schema.array(String).default([]).description('Workspace root paths used by workspaceMode (one path per entry; ~ is expanded).').volatile(),
   workspaceIds: Schema.array(String).default([]).description('DSH workspace ids used by workspaceMode (preferred over workspace paths when the session resolves to a workspace).').volatile(),
   workspaceMemory: Schema.union(['auto', 'always', 'never']).default('auto').description('Workspace-level total memory: auto (created when the workspace environment has two or more folders), always, or never.').volatile(),
+  memoryWriteMode: Schema.union(['auto', 'approve', 'manual']).default('auto').description('Memory write mode: auto (model may write), approve (ask before each write), manual (model cannot write; user records via CLI or file edits).').volatile(),
+  memoryAutoArchive: Schema.boolean().default(true).description('Archive stale memory.md rows at the end of the first turn.').volatile(),
+  memoryArchiveDays: Schema.number().min(1).max(3650).default(30).description('Archive memory rows older than this many days.').volatile(),
+  memoryArchiveKeep: Schema.number().min(0).max(1000).default(20).description('Always keep at least this many most recent memory rows.').volatile(),
 })
 
 /** A volatile config field as the loader hands it to `apply`. */
@@ -325,6 +350,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const timers = new Set<NodeJS.Timeout>()
   const toolCallCounts = new Map<string, number>()
   const selfReadWarned = new Map<string, Set<string>>()
+  const memoryArchivePending = new Map<string, string>()
   const optsOf = (): ScanOptions => scanOptionsOf(config)
 
   // The plugin ships its own settings page (lib/client.js). Tell dsh-settings
@@ -644,6 +670,22 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     const sessionId = String(agent.id ?? (agent.session as { id?: unknown } | undefined)?.id ?? '')
     const workspace = await workspaceInfoOf(root, sessionId)
     if (!workspaceEnabled(root, workspace?.id)) return
+    // Memory archive lifecycle: detect at session start without producing
+    // output; the actual archive runs at the first turn/end after detection.
+    if (config.memoryAutoArchive && config.brainEnabled) {
+      try {
+        const scopeBrain = await brainOf(root, workspace)
+        if (scopeBrain !== null) {
+          const due = await scopeBrain.memoryArchiveDue({
+            days: config.memoryArchiveDays,
+            keepLatest: config.memoryArchiveKeep,
+          })
+          if (due.due && sessionId !== '') memoryArchivePending.set(sessionId, root)
+        }
+      } catch {
+        // detection is best-effort; never block session start
+      }
+    }
     // A multi-folder workspace gets its total-memory skeleton when its first
     // session starts, even when digest injection is disabled.
     let totalBrain: WolfBrain | null = null
@@ -702,7 +744,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
             }
           }
         : undefined
-      const digest = await buildSessionDigestWithWarning(brain, budget, config.rescanIntervalHours, estimate)
+      const digest = await buildSessionDigestWithWarning(brain, budget, config.rescanIntervalHours, estimate, config.memoryWriteMode, config.statusDigestBudgetTokens, config.cerebrumWarnTokens)
       if (digest !== '') {
         agent.inject(wolfMessage(digest, agent.session))
         await recordInjection(brain, sessionId, 'session_digest', digest)
@@ -716,11 +758,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         })
         const buglog = await brain.readBuglog()
         const reminders: string[] = []
-        if (entryLines.length < 3) {
-          reminders.push(`💡 .dshwolf/cerebrum.md has only ${entryLines.length} entr${entryLines.length === 1 ? 'y' : 'ies'}. Record preferences, conventions, and mistakes with wolf_learn this session.`)
-        }
-        if (buglog.bugs.length === 0) {
-          reminders.push('📋 .dshwolf/buglog.json is empty. Log any bugs you find or fix with wolf_bug.')
+        // In manual mode the model cannot write memory, so nudging it to call
+        // the write tools would only produce refusals.
+        if (config.memoryWriteMode !== 'manual') {
+          if (entryLines.length < 3) {
+            reminders.push(`💡 .dshwolf/cerebrum.md has only ${entryLines.length} entr${entryLines.length === 1 ? 'y' : 'ies'}. Record preferences, conventions, and mistakes with wolf_learn this session.`)
+          }
+          if (buglog.bugs.length === 0) {
+            reminders.push('📋 .dshwolf/buglog.json is empty. Log any bugs you find or fix with wolf_bug.')
+          }
         }
         if (reminders.length > 0) {
           const reminderText = reminders.join('\n')
@@ -766,6 +812,31 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     // `turn/end` alone never fires for them; the ledger is upserted on every
     // `assistant/message` instead (provider-reported usage when available).
     const sessionId = String((session as { id?: unknown }).id ?? 'unknown')
+    // Memory archive lifecycle: a due check at first-turn start leaves a
+    // marker; the first turn/end after it archives. This keeps the archive
+    // off the first-turn output path and off session teardown.
+    if (type === 'turn/end') {
+      const pendingRoot = memoryArchivePending.get(sessionId)
+      if (pendingRoot !== undefined) {
+        memoryArchivePending.delete(sessionId)
+        if (config.memoryAutoArchive) {
+          try {
+            const pendingWorkspace = await workspaceInfoOf(pendingRoot, sessionId)
+            if (workspaceEnabled(pendingRoot, pendingWorkspace?.id)) {
+              const pendingBrain = await brainOf(pendingRoot, pendingWorkspace)
+              if (pendingBrain !== null) {
+                await pendingBrain.archiveMemory({
+                  days: config.memoryArchiveDays,
+                  keepLatest: config.memoryArchiveKeep,
+                })
+              }
+            }
+          } catch (err: unknown) {
+            console.warn(`[dsh-openwolf] memory archive failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        }
+      }
+    }
     const root =
       (session as { header?: { cwd?: string } }).header?.cwd ??
       (() => {
@@ -819,6 +890,12 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const agentSessionId = (agent: { id?: unknown; session?: { id?: unknown } } | undefined): string =>
     String(agent?.id ?? agent?.session?.id ?? '')
 
+  // Memory archive lifecycle: a session that ends before its first turn end
+  // never archives; drop its pending marker.
+  ctx.on('agent/disposed', ({ agent }) => {
+    memoryArchivePending.delete(agentSessionId(agent))
+  })
+
   const readMtimeMs = async (root: string, rel: string): Promise<number | undefined> => {
     try {
       return (await stat(`${root.replace(/[\\/]+$/, '')}/${rel}`)).mtimeMs
@@ -864,7 +941,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     file: 'STATUS.md' | 'cerebrum.md',
     text: string,
   ): Promise<string | undefined> => {
-    const budget = await brain.stateBudgetTokens(file)
+    const budget = file === 'cerebrum.md' && config.cerebrumWarnTokens > 0
+      ? config.cerebrumWarnTokens
+      : await brain.stateBudgetTokens(file)
     const tokens = estimateTokens(text, 'prose')
     if (tokens <= budget) return undefined
     const sessionId = agentSessionId(agent)
@@ -877,7 +956,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           return true
         })
     if (!first) return undefined
-    return `⚠ .dshwolf/${file} is ~${tokens} tokens (budget ${budget}). Consider trimming; this warning fires once per session.`
+    return `⚠ .dshwolf/${file} is ~${tokens} tokens (budget ${budget}). Consider compressing or trimming; this warning fires once per session.`
   }
 
   const estimateInjectedTokens = (text: string): number => {
@@ -935,6 +1014,23 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     } catch {
       return next()
     }
+  })
+
+  // ── memory-write policy before wolf_learn / wolf_bug writes ───────────
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (config.memoryWriteMode === 'auto' || !config.brainEnabled) return next()
+    if (exec.name !== 'wolf_learn' && exec.name !== 'wolf_bug') return next()
+    const gate = memoryWriteGate(
+      config.memoryWriteMode,
+      exec.name,
+      (exec.arguments ?? {}) as Record<string, unknown>,
+    )
+    if (gate.kind === 'allow') return next()
+    const root = resolveWorkspace(exec)
+    const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+    if (!workspaceEnabled(root, workspace?.id)) return next()
+    if (gate.kind === 'deny') return { kind: 'deny' as const, reason: gate.reason }
+    return { kind: 'ask' as const, reason: gate.reason, displayReason: gate.displayReason }
   })
 
   // ── read / write interception (tools/post-execute) ────────────────────
@@ -1527,7 +1623,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   ctx.tools.register(defineTool({
     name: 'wolf_status',
     description:
-      'Read or update the .dshwolf/STATUS.md handoff document. With no body, returns the current STATUS.md; with body, replaces it (the ## 🚀 Next phase section feeds the session digest).',
+      'Read or update the .dshwolf/STATUS.md handoff document. With no body, returns the current STATUS.md; with body, replaces it (the ## 🚀 Next phase section feeds the session digest). When STATUS exceeds its state budget, older Done entries are archived to .dshwolf/archive/ and the result reports the archived count.',
     parameters: {
       body: {
         type: 'string',
@@ -1546,12 +1642,18 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           path: { type: 'string', required: true },
           body: { type: 'string', required: true },
           changed: { type: 'boolean', required: true },
+          archived: { type: 'number' },
+          archive: { type: 'string' },
           warning: { type: 'string' },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: `# STATUS (${value.path})\n${value.body}${value.warning !== undefined ? `\n\n${value.warning}` : ''}`,
+        text: `# STATUS (${value.path})\n${value.body}`
+          + (value.archived !== undefined && value.archived > 0
+            ? `\n\nArchived ${value.archived} older Done entr${value.archived === 1 ? 'y' : 'ies'} to ${value.archive ?? 'the archive'}.`
+            : '')
+          + (value.warning !== undefined ? `\n\n${value.warning}` : ''),
       }],
     },
     async execute(args, exec) {
@@ -1567,9 +1669,27 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       }
       if (typeof args.body === 'string') {
         await brain.writeStatus(args.body)
-        const warning = await stateBudgetWarning(brain, exec.agent, 'STATUS.md', args.body)
+        let archived = 0
+        let archive: string | undefined
+        if (config.statusAutoArchive) {
+          try {
+            const result = await brain.archiveStatus({
+              keepEntries: config.statusArchiveKeep,
+              budgetTokens: await brain.stateBudgetTokens('STATUS.md'),
+            })
+            if (result.archived > 0 && result.archive !== null) {
+              archived = result.archived
+              archive = result.archive
+            }
+          } catch (err: unknown) {
+            console.warn(`[dsh-openwolf] STATUS archive failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        }
+        const finalText = archived > 0 ? await brain.readStatus() : args.body
+        const warning = await stateBudgetWarning(brain, exec.agent, 'STATUS.md', finalText)
         return {
           path: `${brain.dir}/STATUS.md`, body: args.body, changed: true,
+          ...(archived > 0 ? { archived, archive } : {}),
           ...(warning !== undefined ? { warning } : {}),
         }
       }
@@ -1720,7 +1840,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   ctx.tools.register(defineTool({
     name: 'wolf_report',
     description:
-      'Report token usage for this workspace: the .dshwolf token ledger (per session, estimated) plus the current session measurement from the harness token meter when available.',
+      'Report token usage for this workspace: the .dshwolf token ledger (per session, estimated) plus the current session measurement from the harness token meter when available. Also reports the cerebrum.md token size against its state budget, with a compression reminder when over.',
     parameters: {},
     output: {
       schema: {
@@ -1732,6 +1852,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           totalMeasuredTokens: { type: 'number' },
           currentSessionTokens: { type: 'number' },
           totalInjectedTokens: { type: 'number' },
+          cerebrumTokens: { type: 'number' },
+          cerebrumBudget: { type: 'number' },
+          cerebrumOverBudget: { type: 'boolean' },
           report: { type: 'string', required: true },
         },
       },
@@ -1753,6 +1876,11 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         .sort((a, b) => b[1] - a[1])
         .map(([source, tokens]) => `${source} ~${tokens.toLocaleString()}`)
         .join(', ')
+      const cerebrumText = await brain.readCerebrum()
+      const cerebrumBudget = config.cerebrumWarnTokens > 0
+        ? config.cerebrumWarnTokens
+        : await brain.stateBudgetTokens('cerebrum.md')
+      const cerebrum = cerebrumSizeStatus(cerebrumText, cerebrumBudget)
       let currentTokens: number | undefined
       const meter = ctx.get('tokenMeter')
       const agent = exec.agent as { session?: unknown } | undefined
@@ -1769,6 +1897,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         totalEstimated > 0 ? `estimated (heuristic): ~${totalEstimated.toLocaleString()} tokens` : '',
         totalInjected > 0 ? `injected by openwolf: ~${totalInjected.toLocaleString()} tokens${injectedSources !== '' ? ` (${injectedSources})` : ''}` : '',
         ...(currentTokens !== undefined ? [`current session: ~${currentTokens.toLocaleString()} tokens`] : []),
+        `cerebrum: ~${cerebrum.tokens.toLocaleString()} tokens (budget ${cerebrum.budget})${cerebrum.overBudget ? ' — over budget; compress duplicate/outdated entries' : ''}`,
       ].filter((l) => l !== '')
       return {
         totalSessions: ledger.lifetime.total_sessions,
@@ -1776,6 +1905,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         ...(totalMeasured > 0 ? { totalMeasuredTokens: totalMeasured } : {}),
         ...(currentTokens !== undefined ? { currentSessionTokens: currentTokens } : {}),
         ...(totalInjected > 0 ? { totalInjectedTokens: totalInjected } : {}),
+        cerebrumTokens: cerebrum.tokens,
+        cerebrumBudget: cerebrum.budget,
+        cerebrumOverBudget: cerebrum.overBudget,
         report: lines.join('\n'),
       }
     },

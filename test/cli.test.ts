@@ -141,9 +141,29 @@ test('dshwolf status and report are healthy', async () => {
   out = ''
   assert.equal(await main(['status', dir], io), 0)
   assert.match(out, /digestBudget=1500/)
+  assert.match(out, /cerebrum: ~\d+ tokens \(budget 2000\)/)
   out = ''
   assert.equal(await main(['report', dir], io), 0)
   assert.match(out, /token ledger: 0 sessions/)
+})
+
+test('dshwolf status warns when cerebrum exceeds its state budget', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'openwolf-status-cerebrum-'))
+  try {
+    const brain = new WolfBrain(project, '.dshwolf')
+    await brain.ensure()
+    const cfg = await brain.readConfig()
+    cfg.openwolf.context.state_budgets = { ...(cfg.openwolf.context.state_budgets ?? {}), 'cerebrum.md': 5 }
+    await brain.writeConfig(cfg)
+    out = ''
+    assert.equal(await main(['status', project], io), 0)
+    assert.match(out, /cerebrum: .*budget 5\) — over budget/)
+    out = ''
+    assert.equal(await main(['status', '--json', project], io), 0)
+    assert.match(out, /"cerebrumOverBudget":true/)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
 })
 
 test('unknown command prints usage and exits 2', async () => {
@@ -282,6 +302,56 @@ test('memory archive moves old rows and keeps a restore pointer', async () => {
     const { readdir } = await import('node:fs/promises')
     const files = await readdir(archiveDir)
     assert.equal(files.length, 1)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
+})
+
+test('memory archive --keep controls how many rows stay live', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'openwolf-memory-keep-'))
+  try {
+    const brain = new WolfBrain(project, '.dshwolf')
+    await brain.ensure()
+    const rows = Array.from({ length: 25 }, (_, i) => `| 2020-01-01 00:${String(i).padStart(2, '0')} | edit | \`f${i}.ts\` | ok | 1 |`)
+    await writeFile(
+      join(project, '.dshwolf/memory.md'),
+      `# Memory\n\n| Time | Action | File(s) | Outcome | ~Tokens |\n|------|--------|---------|---------|--------|\n${rows.join('\n')}\n`,
+      'utf8',
+    )
+    out = ''
+    assert.equal(await main(['memory', 'archive', '--days=1', '--keep=5', project], io), 0)
+    assert.match(out, /archived 20 memory row/)
+    const live = await readFile(join(project, '.dshwolf/memory.md'), 'utf8')
+    assert.equal(live.split('\n').filter((l) => l.startsWith('| 2020-01-01')).length, 5)
+
+    err = ''
+    assert.equal(await main(['memory', 'archive', '--keep=nope', project], io), 2)
+    assert.match(err, /invalid --keep/)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
+})
+
+test('memory add and memory bug record manually', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'openwolf-memory-write-'))
+  try {
+    out = ''
+    assert.equal(await main(['memory', 'add', 'Conventions', 'use tabs', project], io), 0)
+    assert.match(out, /learned → Conventions: use tabs/)
+    const cerebrum = await readFile(join(project, '.dshwolf/cerebrum.md'), 'utf8')
+    assert.match(cerebrum, /## Conventions/)
+    assert.match(cerebrum, /- use tabs/)
+
+    out = ''
+    assert.equal(await main(['memory', 'bug', 'boom', 'fixed it', '--file=src/a.ts', project], io), 0)
+    assert.match(out, /bug logged: boom → fixed it/)
+    const log = JSON.parse(await readFile(join(project, '.dshwolf/buglog.json'), 'utf8'))
+    assert.equal(log.bugs.length, 1)
+    assert.equal(log.bugs[0].file, 'src/a.ts')
+
+    err = ''
+    assert.equal(await main(['memory', 'add', 'OnlySection'], io), 2)
+    assert.match(err, /usage: dshwolf memory add/)
   } finally {
     await rm(project, { recursive: true, force: true })
   }

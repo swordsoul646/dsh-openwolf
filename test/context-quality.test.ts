@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
@@ -246,6 +246,77 @@ test('bash output governor rewrites a large bash result and preserves the origin
     const { readdir } = await import('node:fs/promises')
     const cacheFiles = await readdir(join(root, '.dshwolf/cache/bash'))
     assert.equal(cacheFiles.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('wolf_status archives older Done entries when STATUS exceeds its state budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-status-archive-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    const cfg = await brain.readConfig()
+    cfg.openwolf.context.state_budgets = { ...(cfg.openwolf.context.state_budgets ?? {}), 'STATUS.md': 20 }
+    await brain.writeConfig(cfg)
+    const { tools } = await mount(root, { digestEnabled: false, statusArchiveKeep: 2 })
+    const body = [
+      '# STATUS', '',
+      '## 🚀 Next phase', '', 'next phase stays', '',
+      '## ✅ Done', '',
+      '- newest done', '', '- second done', '', '- older one', '', '- older two', '',
+      '## 🧭 Notes', '', '- note stays', '',
+    ].join('\n')
+    const agent = agentOf('status-archive-agent', root)
+    const result = await call(tools, 'wolf_status', { body }, agent)
+    assert.notEqual(result.isError, true)
+    assert.equal(result.value?.archived, 2)
+    assert.match(String(result.value?.archive ?? ''), /^\.dshwolf\/archive\/STATUS-/)
+
+    const live = await readFile(join(root, '.dshwolf/STATUS.md'), 'utf8')
+    assert.match(live, /next phase stays/)
+    assert.match(live, /note stays/)
+    assert.match(live, /- newest done/)
+    assert.match(live, /- second done/)
+    assert.doesNotMatch(live, /older one/)
+    assert.match(live, /archived 2 older Done entries to \.dshwolf\/archive\/STATUS-/)
+
+    const archived = await readFile(join(root, String(result.value.archive)), 'utf8')
+    assert.match(archived, /older one/)
+    assert.match(archived, /older two/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('wolf_report reports cerebrum size and compression warning', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-report-cerebrum-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    const cfg = await brain.readConfig()
+    cfg.openwolf.context.state_budgets = { ...(cfg.openwolf.context.state_budgets ?? {}), 'cerebrum.md': 5 }
+    await brain.writeConfig(cfg)
+    await brain.appendCerebrum('Preferences', 'remember this')
+    const { tools } = await mount(root, { digestEnabled: false, cerebrumWarnTokens: 5 })
+    const result = await call(tools, 'wolf_report', {}, agentOf('report-agent', root))
+    assert.notEqual(result.isError, true)
+    assert.equal(result.value?.cerebrumOverBudget, true)
+    assert.match(String(result.value?.report ?? ''), /cerebrum: .*over budget; compress/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('wolf_learn uses the plugin cerebrumWarnTokens threshold', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-learn-cerebrum-warn-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    const { tools } = await mount(root, { digestEnabled: false, cerebrumWarnTokens: 5 })
+    const result = await call(tools, 'wolf_learn', { section: 'Preferences', entry: 'remember this' }, agentOf('learn-agent', root))
+    assert.notEqual(result.isError, true)
+    assert.match(String(result.value?.warning ?? ''), /budget 5/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
