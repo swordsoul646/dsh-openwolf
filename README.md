@@ -141,6 +141,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
 | 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存 |
 | CLI 命令 | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
+| 斜杠命令（DSH 内） | `/wolf-cli <args>`：在会话工作区里直接运行 dshwolf CLI，输出只显示在界面、不进模型上下文 |
 | 仪表盘 | 实时本地面板：token、上下文健康、anatomy、活动、cron |
 
 每个命令的用途场景见[命令](#命令)；自我维护机制（什么自动初始化、什么保持
@@ -290,6 +291,22 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 `wolf_scan`、`wolf_init`、`wolf_status`、`wolf_learn`、`wolf_bug`、
 `wolf_report`、`wolf_schedule`）——模型自己能做这一切，CLI 只是给人、脚本和
 cron 用的。
+
+**在 DSH 里直接运行 CLI**：profile 装好本插件后，在对话输入框里用斜杠命令
+`/wolf-cli <args>`，参数字符串原样传给 `dshwolf`，并在当前会话的工作区里执行：
+
+```text
+/wolf-cli status
+/wolf-cli scan
+/wolf-cli find parser --limit=5
+/wolf-cli cron add nightly '0 * * * *' scan
+/wolf-cli --help
+```
+
+输出直接显示在界面里，不进入模型上下文。参数支持单/双引号分组（反斜杠按字面
+保留，Windows 路径可直接写）。`dashboard` / `serve` 这类常驻命令会被拒绝，请在
+终端里运行。除 `--help` / `--version` 外，命令遵循插件的工作区开关
+（`enabled` / `workspaceMode` / `workspaces`）。
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、

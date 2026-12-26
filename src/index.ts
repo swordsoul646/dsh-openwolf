@@ -46,6 +46,7 @@ import { applyImportGraph } from './query.ts'
 import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
+import { registerWolfCliCommand, type WolfCliCommandsService } from './cli-command.ts'
 import type { CodeMap, FileEntry, ScanOptions, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 
@@ -446,6 +447,17 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       }
     }
   }
+
+  // ── /wolf-cli slash command (host command registry; optional) ─────────
+  // Headless and ACP hosts compose no interactive command adapter, so the
+  // `commands` service is injected optionally; registering never gates the
+  // tools on a UI-only capability.
+  ctx.inject(['commands'], (inner: any) => {
+    inner.effect(
+      () => registerWolfCliCommand(inner.commands as WolfCliCommandsService, workspaceEnabled),
+      'openwolf: /wolf-cli command',
+    )
+  })
 
   // ── auto-rescan: keep cached roots fresh without tool calls ───────────
   const scheduleAutoRescan = (): void => {

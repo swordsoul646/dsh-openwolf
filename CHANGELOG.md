@@ -5,6 +5,24 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Added
+
+- **`/wolf-cli` slash command.** With the plugin installed in a DSH profile,
+  `/wolf-cli <args>` runs any `dshwolf` CLI subcommand against the current
+  session workspace and renders its output directly in the UI without sending
+  it to the model. `--help` and `--version` remain available when the plugin is
+  disabled for the workspace; long-running `dashboard`/`serve` commands are
+  rejected with a terminal hint.
+
+### Changed
+
+- **CLI accepts an explicit working directory.** The importable `main(argv, io,
+  options)` now takes `options.cwd`, so in-process callers (such as the new
+  slash command) target one workspace without mutating the process-wide cwd.
+  A detached daemon child under Electron sets `ELECTRON_RUN_AS_NODE=1`.
+
 ## [0.12.3] — 2026-12-26
 
 ### Changed

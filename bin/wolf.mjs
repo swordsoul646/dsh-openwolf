@@ -64,10 +64,14 @@ async function indexFilesForQuery(dir) {
   return map.files
 }
 
-/** Resolve the target directory: `--dir=` flag wins, else the LAST non-flag arg. */
-function resolveDir(argv) {
+/**
+ * Resolve the target directory: `--dir=` flag wins, else the LAST non-flag arg.
+ * @param argv - subcommand arguments.
+ * @param cwd - base directory used for relative paths (the CLI's effective cwd).
+ */
+function resolveDir(argv, cwd = process.cwd()) {
   const flagged = argv.find((a) => a.startsWith('--dir='))
-  if (flagged !== undefined) return resolve(process.cwd(), flagged.slice(6))
+  if (flagged !== undefined) return resolve(cwd, flagged.slice(6))
   // The value following `--agent` (OpenWolf-style space form) is NOT a dir.
   const skip = new Set()
   for (let i = 0; i < argv.length; i++) {
@@ -75,7 +79,7 @@ function resolveDir(argv) {
   }
   const positional = argv.filter((a, i) => !a.startsWith('-') && !skip.has(i))
   const last = positional.at(-1)
-  return last !== undefined ? resolve(process.cwd(), last) : process.cwd()
+  return last !== undefined ? resolve(cwd, last) : cwd
 }
 
 /** Read `--name=value` or `--name value` (OpenWolf-style). */
@@ -548,9 +552,17 @@ function diagnosisLines(diagnosis) {
   return lines
 }
 
-/** Run the CLI. Returns the process exit code. */
-export async function main(argv = [], io = { out: console.log, err: console.error }) {
+/**
+ * Run the CLI. Returns the process exit code.
+ * @param argv - CLI arguments (without the program name).
+ * @param io - output sinks; defaults to the console.
+ * @param options - `cwd` overrides the process cwd for relative paths, so an
+ *   in-process caller (e.g. the `/wolf-cli` chat command) can target one
+ *   workspace without mutating the process-wide cwd.
+ */
+export async function main(argv = [], io = { out: console.log, err: console.error }, options = {}) {
   const [cmd, ...rest] = argv
+  const cwd = options.cwd ?? process.cwd()
 
   // Global flags (OpenWolf-style: help/version work anywhere).
   if (cmd === '-h' || cmd === '--help' || (cmd === undefined && argv.length === 0)) {
@@ -562,7 +574,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     return 0
   }
 
-  const dir = resolveDir(rest)
+  const dir = resolveDir(rest, cwd)
   const brain = new WolfBrain(dir, '.dshwolf')
 
   switch (cmd) {
@@ -653,7 +665,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 2
       }
       const report = await importOpenWolf(dir, {
-        from: fromFlag !== undefined ? resolve(process.cwd(), fromFlag) : undefined,
+        from: fromFlag !== undefined ? resolve(cwd, fromFlag) : undefined,
         dryRun: rest.includes('--dry-run'),
         backup: !rest.includes('--no-backup'),
         status: statusFlag,
@@ -756,7 +768,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.err(HELP_USAGE)
         return 2
       }
-      const usageDir = resolve(flag(rest, 'dir', process.cwd()))
+      const usageDir = resolve(flag(rest, 'dir', cwd))
       const usageBrain = new WolfBrain(usageDir, '.dshwolf')
       await usageBrain.ensure()
       const ledger = await usageBrain.readLedger()
@@ -805,7 +817,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.err('invalid --days value')
         return 2
       }
-      const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1)))
+      const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1), cwd))
       const memoryBrain = new WolfBrain(memoryDir, '.dshwolf')
       await memoryBrain.ensure()
       const memoryPath = join(memoryBrain.dir, 'memory.md')
@@ -885,7 +897,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_FIND)
         return 0
       }
-      const findDir = resolve(flagValue(rest, 'dir', process.cwd()))
+      const findDir = resolve(flagValue(rest, 'dir', cwd))
       const fileArg = flagValue(rest, 'file', undefined)
       const limit = Number(flagValue(rest, 'limit', '20'))
       if (!Number.isFinite(limit) || limit <= 0) {
@@ -938,7 +950,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_MAP)
         return 0
       }
-      const mapDir = resolve(flagValue(rest, 'dir', process.cwd()))
+      const mapDir = resolve(flagValue(rest, 'dir', cwd))
       const focus = flagValue(rest, 'focus', undefined)
       const budget = Number(flagValue(rest, 'budget', '800'))
       if (!Number.isFinite(budget) || budget <= 0) {
@@ -959,7 +971,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 2
       }
       // bug search has no positional dir (free-text terms); use --dir= or cwd.
-      const searchDir = flag(rest, 'dir', process.cwd())
+      const searchDir = flag(rest, 'dir', cwd)
       const searchBrain = new WolfBrain(resolve(searchDir), '.dshwolf')
       await searchBrain.ensure()
       const term = rest.slice(1).filter((a) => !a.startsWith('-')).join(' ')
@@ -1091,7 +1103,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     case 'restore': {
       // `dshwolf restore [tag] [dir]` — tag is the first positional, dir the last.
       const tag = rest.find((a) => !a.startsWith('-'))
-      const tagDir = rest.length > 1 ? resolveDir(rest) : process.cwd()
+      const tagDir = rest.length > 1 ? resolveDir(rest, cwd) : cwd
       try {
         const done = await restoreBrain(tagDir, tag)
         io.out(done)
@@ -1166,7 +1178,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       }
       // daemon's layout is `daemon <start|stop> [dir]` — the dir follows the action.
       const restAfter = rest.slice(1)
-      const daemonDir = resolveDir(restAfter)
+      const daemonDir = resolveDir(restAfter, cwd)
       const daemonBrain = new WolfBrain(daemonDir, '.dshwolf')
       const pidPath = join(daemonDir, '.dshwolf/daemon.pid')
       if (action === 'start') {
@@ -1189,6 +1201,10 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           stdio: 'ignore',
           env: {
             ...process.env,
+            // Under Electron (DSH Desktop host), process.execPath is the app
+            // binary; the detached `serve` child needs this switch to run as
+            // a plain Node process.
+            ...(process.versions.electron !== undefined ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
             DSH_WOLF_DAEMON_PID_FILE: pidPath,
             DSH_WOLF_DAEMON_ROOT: daemonDir,
           },

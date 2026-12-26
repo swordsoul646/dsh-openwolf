@@ -166,6 +166,7 @@ that path.
 | In-session tools | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
 | Automatic behavior | session-start digest, repeated-read warnings, symbol line-range hints, write action log, compaction survival |
 | CLI commands | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
+| Slash command (in DSH) | `/wolf-cli <args>`: run the dshwolf CLI in the session workspace; output stays in the UI and never enters model context |
 | Dashboard | live local panel: tokens, context health, anatomy, activity, cron |
 
 Every command is described with a use case in [Commands](#commands), and the
@@ -324,6 +325,25 @@ Every command also exists as a session tool (`wolf_map`, `wolf_file`,
 `wolf_refresh`, `wolf_scan`, `wolf_init`, `wolf_status`, `wolf_learn`,
 `wolf_bug`, `wolf_report`, `wolf_schedule`) — the model can do all of this
 itself, so the CLI is only for humans, scripts, and cron.
+
+**Running the CLI from DSH**: with the plugin installed in the profile, type
+`/wolf-cli <args>` in the chat composer. The argument string is passed to
+`dshwolf` as written and runs against the current session workspace:
+
+```text
+/wolf-cli status
+/wolf-cli scan
+/wolf-cli find parser --limit=5
+/wolf-cli cron add nightly '0 * * * *' scan
+/wolf-cli --help
+```
+
+The output is shown directly in the UI and never enters model context. Single
+and double quotes group arguments (backslashes stay literal, so Windows paths
+work as typed). Long-running commands such as `dashboard` and `serve` are
+rejected; run those in a terminal. Apart from `--help` / `--version`, the
+command follows the plugin's workspace switches (`enabled` / `workspaceMode` /
+`workspaces`).
 
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their
