@@ -5,7 +5,7 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
-## [Unreleased]
+## [0.12.3] — 2026-12-26
 
 ### Added
 
@@ -26,11 +26,6 @@ promoted to `latest` when verified. Version history follows
   options)` now takes `options.cwd`, so in-process callers (such as the new
   slash command) target one workspace without mutating the process-wide cwd.
   A detached daemon child under Electron sets `ELECTRON_RUN_AS_NODE=1`.
-
-## [0.12.3] — 2026-12-26
-
-### Changed
-
 - **Compliance cleanup of inherited code fragments.** A similarity audit against
   `openwolf@2.5.3` found two small verbatim fragments inherited from upstream
   `hawk2048/dsh-openwolf` (introduced in upstream v0.2, commit `08a7531`):
