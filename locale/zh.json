@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "OpenWolf",
+    "title": "dsh-openwolf",
     "description": "DeepSeek Harness 的第二大脑：预索引代码地图、会话摘要与读写拦截，告别整文件重读。"
   }
 }
