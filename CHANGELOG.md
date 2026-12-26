@@ -5,6 +5,25 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.12.3] — 2026-12-26
+
+### Changed
+
+- **Compliance cleanup of inherited code fragments.** A similarity audit against
+  `openwolf@2.5.3` found two small verbatim fragments inherited from upstream
+  `hawk2048/dsh-openwolf` (introduced in upstream v0.2, commit `08a7531`):
+  `extractSection` in `src/digest.ts` and the freshness check in `fileIsFresh`
+  in `src/index.ts`. Both were rewritten with unchanged behavior; this release
+  contains no code from the AGPL-3.0 OpenWolf project. The audit method and
+  findings are in `docs/COMPLIANCE-AUDIT.md`; upstream MIT attribution is in
+  `NOTICE`.
+
+### Docs
+
+- **README wording corrected.** Both READMEs now state the current licensing
+  status without claiming "from scratch" implementation; README history and the
+  audit narrative live in the dedicated audit document and this changelog.
+
 ## [0.12.2] — 2026-12-25
 
 ### Changed

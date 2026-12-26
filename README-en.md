@@ -39,14 +39,14 @@ English | [中文](README.md)
 > **dsh-openwolf runs only as a DeepSeek Harness plugin, not as the openwolf
 > CLI** (with the `dshwolf` command for init/index/diagnostics), and shares
 > neither its configuration nor brain directories; the feature design follows
-> openwolf and the code is an independent MIT implementation.
+> openwolf's behavior, this release contains no openwolf code, and the project
+> is released under the MIT license.
 >
 > **Provenance.** This repository is a fork of upstream
-> [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf) (MIT).
-> Development since then has been continued with DeepSeek, which completed the
-> feature sync with
-> [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 (portable features
-> only; host-specific items are not ported — see
+> [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf) (MIT),
+> aligned with the portable features of
+> [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 (host-specific items
+> are not ported — see
 > [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)).
 >
 > **Mutually exclusive with upstream.** This package
@@ -80,8 +80,8 @@ context window compacts.
 dsh-openwolf gives the harness a second brain that fixes all of that —
 inspired by [openwolf](https://github.com/cytostack/openwolf), the command-line
 tool for Claude Code / Codex / OpenCode and other coding agents — implemented
-from scratch as a **native DeepSeek Harness plugin** (MIT, no code from the AGPL
-reference):
+as a **native DeepSeek Harness plugin** (MIT; this release contains no openwolf
+code):
 
 - **Context management.** A budget-capped progressive digest (state-file index,
   filled STATUS, top 3 Do-Not-Repeat rules, the protocol, and `always: true`
@@ -484,6 +484,8 @@ from upstream are in [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md).
 
 ## License
 
-MIT — an independent implementation of the code-map/context-brain idea, with
-no code from any AGPL-licensed project. Built for
+MIT — an implementation of the code-map/context-brain idea; this release
+contains no code from openwolf (AGPL-3.0), which is used only as a behavioral
+reference. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for the full license and
+upstream attribution. Built for
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).

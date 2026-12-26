@@ -37,11 +37,11 @@
 > [`cytostack/openwolf`](https://github.com/cytostack/openwolf) 的 CLI 工具。
 > **dsh-openwolf 只作为 DeepSeek Harness 插件运行，不是 openwolf**（附带
 > `dshwolf` 命令用于初始化/索引/诊断），也不与它共享配置或大脑目录；功能设计
-> 参考 openwolf，代码是独立的 MIT 实现。
+> 参考 openwolf 的行为，当前版本不包含 openwolf 的代码，以 MIT 许可发布。
 >
-> **源流。** 本仓库 fork 自上游 [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf)（MIT）；
-> 之后由 DeepSeek 完成了与 [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 的功能
-> 同步（可移植部分；宿主专属项不移植，见 [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)）。
+> **源流。** 本仓库 fork 自上游 [`hawk2048/dsh-openwolf`](https://github.com/hawk2048/dsh-openwolf)（MIT），
+> 已与 [`openwolf`](https://github.com/cytostack/openwolf) 2.5.3 的可移植功能对齐
+> （宿主专属项不移植，见 [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md)）。
 >
 > **与上游互斥。** 本包（`@frankrwu/dsh-openwolf`）与上游 `dsh-openwolf`
 > 不能装进同一个 DSH profile：两者都插入同 id 的 `openwolf` 行、注册同一组
@@ -67,8 +67,8 @@
 
 dsh-openwolf 给 harness 一个修复这一切的第二大脑——灵感来自
 [openwolf](https://github.com/cytostack/openwolf)（面向 Claude Code / Codex /
-OpenCode 等编程 agent 的命令行工具），作为 **DeepSeek Harness 原生插件**从零
-实现（MIT，不含 AGPL 参考项目的任何代码）：
+OpenCode 等编程 agent 的命令行工具），作为 **DeepSeek Harness 原生插件**实现
+（MIT，当前版本不含 openwolf 的代码）：
 
 - **上下文管理。** 每个会话开始注入一份预算封顶的渐进摘要（状态文件索引、
   已填写的 STATUS、top 3 Do-Not-Repeat、协议与 `always: true` 文件；完整地图
@@ -430,5 +430,6 @@ dshwolf harness clean --write   # 备份 cordis.patch.yml 后删除
 
 ## License
 
-MIT —— 对代码地图/上下文大脑思路的独立实现，不含任何 AGPL 项目的代码。
+MIT —— 对代码地图/上下文大脑思路的实现，当前版本不含 openwolf（AGPL-3.0）的代码；
+OpenWolf 仅作为行为参考。完整许可与上游归属见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建。

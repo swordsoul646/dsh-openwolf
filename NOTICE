@@ -1,0 +1,10 @@
+dsh-openwolf
+Copyright (c) 2026 dsh-openwolf contributors
+
+This project is a fork of hawk2048/dsh-openwolf
+(https://github.com/hawk2048/dsh-openwolf), licensed under the MIT License.
+The upstream copyright and permission notice are retained in LICENSE.
+
+OpenWolf (https://github.com/cytostack/openwolf) is licensed under AGPL-3.0.
+OpenWolf is used only as a behavioral reference; this release contains no
+code from OpenWolf.

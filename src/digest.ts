@@ -20,18 +20,19 @@ import { estimateTokens, type WolfBrain } from './brain.ts'
 
 const execFileAsync = promisify(execFile)
 
-/** Extract one `## heading` section: heading line through the next `##` or `---`. */
+/**
+ * Return the block that begins at the first row matching the heading pattern.
+ * The block stops before the next level-two heading or horizontal rule.
+ */
 export function extractSection(markdown: string, headingPattern: RegExp): string {
-  const lines = markdown.split(/\r?\n/)
-  const start = lines.findIndex((l) => headingPattern.test(l))
-  if (start === -1) return ''
-  const out = [lines[start] ?? '']
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i] ?? ''
-    if (/^## /.test(line) || /^---\s*$/.test(line)) break
-    out.push(line)
-  }
-  return out.join('\n').trim()
+  const rows = markdown.split(/\r?\n/)
+  const index = rows.findIndex((row) => headingPattern.test(row))
+  if (index < 0) return ''
+  const heading = rows[index] ?? ''
+  const tail = rows.slice(index + 1)
+  const boundary = tail.findIndex((row) => row.startsWith('## ') || /^---\s*$/.test(row))
+  const body = boundary < 0 ? tail : tail.slice(0, boundary)
+  return [heading, ...body].join('\n').trim()
 }
 
 /** Parsed frontmatter: simple `key: value` scalars followed by the body. */

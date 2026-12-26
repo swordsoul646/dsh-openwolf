@@ -1609,13 +1609,18 @@ function summarizeTask(t: { id: string; name: string; expr: string; action: stri
   }
 }
 
-/** True when a cached file entry matches the on-disk file (hint freshness). */
+/** Verify that cached size and modification time still describe the file on disk. */
 async function fileIsFresh(root: string, entry: FileEntry): Promise<boolean> {
   try {
     const { stat } = await import('node:fs/promises')
-    const st = await stat(`${root.replace(/[\\/]+$/, '')}/${entry.path}`)
-    return (entry.size === undefined || st.size === entry.size) &&
-      (entry.mtimeMs === undefined || Math.abs(st.mtimeMs - entry.mtimeMs) < 1)
+    const path = `${root.replace(/[\\/]+$/, '')}/${entry.path}`
+    const info = await stat(path)
+    if (entry.size !== undefined && info.size !== entry.size) return false
+    if (entry.mtimeMs !== undefined) {
+      const drift = Math.abs(info.mtimeMs - entry.mtimeMs)
+      if (!(drift < 1)) return false
+    }
+    return true
   } catch {
     return false
   }
