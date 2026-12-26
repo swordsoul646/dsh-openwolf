@@ -15,6 +15,10 @@ promoted to `latest` when verified. Version history follows
   it to the model. `--help` and `--version` remain available when the plugin is
   disabled for the workspace; long-running `dashboard`/`serve` commands are
   rejected with a terminal hint.
+- **`/wolf-cli` result card.** The command's chat row is now a dedicated card
+  rendered through the keyed `conversation.chat.commandview` slot: command
+  line, running/success/failure state, and expandable monospace output with
+  stderr lines highlighted.
 
 ### Changed
 

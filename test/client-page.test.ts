@@ -11,8 +11,8 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   }
   assert.equal(spec?.id, '@frankrwu/dsh-openwolf')
   const fakeReact = {
-    createElement: () => null,
-    useState: () => [undefined, () => {}],
+    createElement: (type: any, props: any, ...children: any[]) => ({ type, props, children }),
+    useState: (initial: any) => [initial, () => {}],
   }
   const exported = spec.factory((id: string) => {
     if (id === 'react') return fakeReact
@@ -28,11 +28,11 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
     mutate: async () => true,
     unset: async () => true,
   }
-  let dictionaries: any
+  const dictionaries: Record<string, any> = {}
   const ctx = {
     locale: {
       bind: () => (key: string) => key,
-      register: (_ns: string, values: any) => { dictionaries = values; return () => {} },
+      register: (ns: string, values: any) => { dictionaries[ns] = values; return () => {} },
     },
     effect: (fn: () => any) => fn(),
     configForms: {
@@ -62,8 +62,48 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   assert.equal(typeof face.mutate, 'function')
   assert.equal(typeof face.unsetField, 'function')
   assert.equal(face.hooks.openwolfSettings.getSnapshot().status, 'ready')
-  assert.match(dictionaries.zh.rejectedHint, /dshwolf harness clean --write/)
-  assert.match(dictionaries.en.rejectedHint, /dshwolf harness clean --write/)
+  assert.match(dictionaries['openwolf.settings'].zh.rejectedHint, /dshwolf harness clean --write/)
+  assert.match(dictionaries['openwolf.settings'].en.rejectedHint, /dshwolf harness clean --write/)
   await face.mutate([{ op: 'set', path: ['enabled'], value: false }])
   await face.unsetField('enabled')
+
+  // /wolf-cli result card: keyed command view + its own dictionary.
+  const card = registered.find((entry) => entry.options.name === 'conversation.chat.commandview')
+  assert.ok(card, 'conversation.chat.commandview is registered')
+  assert.equal(card.options.key, 'wolf-cli')
+  assert.equal(card.options.locale, 'openwolf.command')
+  assert.equal(typeof card.component, 'function')
+  assert.ok(dictionaries['openwolf.command'], 'command card dictionary is registered')
+  assert.match(dictionaries['openwolf.command'].zh.expand, /\{count\}/)
+  assert.match(dictionaries['openwolf.command'].en.expand, /\{count\}/)
+
+  const tree = card.component({
+    node: { name: 'wolf-cli', args: ' status', outcome: { kind: 'success', text: 'brain: ok\n[stderr] warn' } },
+    t: (key: string) => key,
+  })
+  const rendered = JSON.stringify(tree)
+  assert.match(rendered, /dshwolf/)
+  assert.match(rendered, /status/)
+  assert.match(rendered, /brain: ok/)
+  assert.match(rendered, /warn/)
+  assert.match(rendered, /"data-tone":"error"/)
+
+  const runningTree = card.component({
+    node: { name: 'wolf-cli', args: ' scan', outcome: null },
+    t: (key: string) => key,
+  })
+  assert.match(JSON.stringify(runningTree), /waiting/)
+
+  // Long output starts with the preview lines and offers the expand toggle.
+  const longTree = card.component({
+    node: {
+      name: 'wolf-cli',
+      args: ' report',
+      outcome: { kind: 'success', text: Array.from({ length: 8 }, (_, i) => `line ${i}`).join('\n') },
+    },
+    t: (key: string) => key,
+  })
+  const longJson = JSON.stringify(longTree)
+  assert.equal((longJson.match(/"className":"ow-cmd-out-line"/g) ?? []).length, 5)
+  assert.match(longJson, /ow-cmd-toggle/)
 })

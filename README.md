@@ -303,10 +303,11 @@ cron 用的。
 /wolf-cli --help
 ```
 
-输出直接显示在界面里，不进入模型上下文。参数支持单/双引号分组（反斜杠按字面
-保留，Windows 路径可直接写）。`dashboard` / `serve` 这类常驻命令会被拒绝，请在
-终端里运行。除 `--help` / `--version` 外，命令遵循插件的工作区开关
-（`enabled` / `workspaceMode` / `workspaces`）。
+输出以可展开的卡片显示在界面里（命令头、成功/失败状态、等宽输出，`stderr` 行
+高亮），不进入模型上下文。参数支持单/双引号分组（反斜杠按字面保留，Windows
+路径可直接写）。`dashboard` / `serve` 这类常驻命令会被拒绝，请在终端里运行。除
+`--help` / `--version` 外，命令遵循插件的工作区开关（`enabled` / `workspaceMode` /
+`workspaces`）。
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、

@@ -338,12 +338,13 @@ itself, so the CLI is only for humans, scripts, and cron.
 /wolf-cli --help
 ```
 
-The output is shown directly in the UI and never enters model context. Single
-and double quotes group arguments (backslashes stay literal, so Windows paths
-work as typed). Long-running commands such as `dashboard` and `serve` are
-rejected; run those in a terminal. Apart from `--help` / `--version`, the
-command follows the plugin's workspace switches (`enabled` / `workspaceMode` /
-`workspaces`).
+The output renders as a collapsible card in the UI (command line, success/failure
+state, expandable monospace output with stderr lines highlighted) and never
+enters model context. Single and double quotes group arguments (backslashes stay
+literal, so Windows paths work as typed). Long-running commands such as
+`dashboard` and `serve` are rejected; run those in a terminal. Apart from
+`--help` / `--version`, the command follows the plugin's workspace switches
+(`enabled` / `workspaceMode` / `workspaces`).
 
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their

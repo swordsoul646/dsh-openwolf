@@ -25,6 +25,10 @@ if (loader !== undefined) {
       const NS = 'openwolf'
       /** Dictionary namespace owned by this page. */
       const LOCALE_NS = 'openwolf.settings'
+      /** Dictionary namespace for the /wolf-cli command result card. */
+      const CMD_LOCALE_NS = 'openwolf.command'
+      /** Output lines shown before the /wolf-cli card collapses. */
+      const CMD_PREVIEW_LINES = 5
 
       const GROUPS = [
         { id: 'workspace', titleKey: 'group.workspace' },
@@ -222,6 +226,28 @@ if (loader !== undefined) {
         'opt.sortBy.size': 'By size',
       }
 
+      const cmdZh = {
+        running: '运行中',
+        success: '成功',
+        failed: '失败',
+        expand: '展开全部（{count} 行）',
+        collapse: '收起',
+        empty: '（无输出）',
+        waiting: '正在执行 dshwolf…',
+        label: 'dshwolf 命令结果',
+      }
+
+      const cmdEn = {
+        running: 'Running',
+        success: 'Done',
+        failed: 'Failed',
+        expand: 'Show all ({count} lines)',
+        collapse: 'Collapse',
+        empty: '(no output)',
+        waiting: 'Running dshwolf…',
+        label: 'dshwolf command result',
+      }
+
       const PAGE_CSS = `
         .ow-page { color: var(--dsw-alias-label-primary); max-width: 760px; padding: 4px 0 24px; font-size: 13px; line-height: 1.5; }
         .ow-head h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
@@ -250,6 +276,34 @@ if (loader !== undefined) {
         .ow-btn:disabled { opacity: .5; cursor: default; }
         .ow-notice { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
         .ow-notice.error { color: var(--dsw-alias-state-error-primary); }
+      `
+
+      const CMD_CSS = `
+        .ow-cmd { margin: 4px 0; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; }
+        .ow-cmd-card { border: 1px solid var(--dsw-alias-border-l2); border-left: 3px solid var(--dsw-alias-state-idle-primary); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+        .ow-cmd-card[data-state="ok"] { border-left-color: var(--dsw-alias-state-success-primary); }
+        .ow-cmd-card[data-state="error"] { border-left-color: var(--dsw-alias-state-error-primary); }
+        .ow-cmd-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+        .ow-cmd-mark { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
+        .ow-cmd-line { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+        .ow-cmd-bin { color: var(--dsw-alias-brand-primary); font-weight: 600; white-space: nowrap; }
+        .ow-cmd-args { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+        .ow-cmd-status { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+        .ow-cmd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
+        .ow-cmd-card[data-state="ok"] .ow-cmd-dot { background: var(--dsw-alias-state-success-primary); }
+        .ow-cmd-card[data-state="error"] .ow-cmd-status { color: var(--dsw-alias-state-error-primary); }
+        .ow-cmd-card[data-state="error"] .ow-cmd-dot { background: var(--dsw-alias-state-error-primary); }
+        .ow-cmd-card[data-state="running"] .ow-cmd-dot { background: var(--dsw-alias-brand-primary); animation: ow-cmd-pulse 1.2s ease-in-out infinite; }
+        @keyframes ow-cmd-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+        .ow-cmd-body { border-top: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); padding: 9px 12px; }
+        .ow-cmd-out { margin: 0; color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .ow-cmd-out.expanded { max-height: 340px; overflow: auto; }
+        .ow-cmd-out-line { display: block; min-height: 1.55em; }
+        .ow-cmd-out-line[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+        .ow-cmd-empty { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+        .ow-cmd-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+        .ow-cmd-toggle { border: 0; background: transparent; padding: 0; color: var(--dsw-alias-label-secondary); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+        .ow-cmd-toggle:hover { color: var(--dsw-alias-brand-primary); }
       `
 
       /** Draft text/state of one field from its stored JSON value. */
@@ -518,10 +572,79 @@ if (loader !== undefined) {
         }
       }
 
+      /** Split stored CLI output into display lines, flagging `[stderr] ` lines. */
+      function wolfCliOutputLines(text) {
+        if (typeof text !== 'string' || text === '') return []
+        return text.split(/\r?\n/).map((line) => {
+          if (line.startsWith('[stderr] ')) return { tone: 'error', text: line.slice(9) }
+          if (line === '[stderr]') return { tone: 'error', text: '' }
+          return { tone: 'normal', text: line }
+        })
+      }
+
+      /** Custom command row card for `/wolf-cli` results. */
+      function WolfCliCommandCard(props) {
+        const node = props.node
+        const t = props.t
+        const [expanded, setExpanded] = React.useState(false)
+        const outcome = node?.outcome ?? null
+        const running = outcome === null
+        const failed = outcome?.kind === 'error'
+        const state = running ? 'running' : failed ? 'error' : 'ok'
+        const status = running ? t('running') : failed ? t('failed') : t('success')
+        const args = typeof node?.args === 'string' ? node.args.trim() : ''
+        const lines = wolfCliOutputLines(outcome?.text ?? '')
+        const collapsible = lines.length > CMD_PREVIEW_LINES
+        const visible = expanded || !collapsible ? lines : lines.slice(0, CMD_PREVIEW_LINES)
+
+        const body = running
+          ? h('div', { className: 'ow-cmd-body' }, h('p', { className: 'ow-cmd-empty' }, t('waiting')))
+          : lines.length === 0
+            ? h('div', { className: 'ow-cmd-body' }, h('p', { className: 'ow-cmd-empty' }, t('empty')))
+            : h('div', { className: 'ow-cmd-body' },
+                h('pre', { className: expanded && collapsible ? 'ow-cmd-out expanded' : 'ow-cmd-out' },
+                  visible.map((line, index) => h('span', {
+                    key: index,
+                    className: 'ow-cmd-out-line',
+                    'data-tone': line.tone,
+                  }, line.text))),
+                collapsible
+                  ? h('div', { className: 'ow-cmd-foot' },
+                      h('button', {
+                        type: 'button',
+                        className: 'ow-cmd-toggle',
+                        'aria-expanded': expanded,
+                        onClick: () => { setExpanded((value) => !value) },
+                      }, expanded ? t('collapse') : t('expand', { count: lines.length })))
+                  : null)
+
+        return h('div', { className: 'ow-cmd', 'data-state': state },
+          h('style', null, CMD_CSS),
+          h('div', {
+            className: 'ow-cmd-card',
+            'data-state': state,
+            role: 'group',
+            'aria-label': t('label'),
+          },
+            h('div', { className: 'ow-cmd-head' },
+              h('span', { className: 'ow-cmd-mark', 'aria-hidden': true },
+                h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none' },
+                  h('path', { d: 'M3 4.5 6.5 8 3 11.5', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+                  h('path', { d: 'M8.5 11.5H13', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))),
+              h('span', { className: 'ow-cmd-line', title: args === '' ? 'dshwolf' : `dshwolf ${args}` },
+                h('span', { className: 'ow-cmd-bin' }, 'dshwolf'),
+                args === '' ? null : h('span', { className: 'ow-cmd-args' }, args)),
+              h('span', { className: 'ow-cmd-status' },
+                h('span', { className: 'ow-cmd-dot', 'aria-hidden': true }),
+                status)),
+            body))
+      }
+
       return {
         inject: ['slots', 'locale', 'configForms'],
         apply(ctx) {
           ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'openwolf: settings dictionaries')
+          ctx.effect(() => ctx.locale.register(CMD_LOCALE_NS, { zh: cmdZh, en: cmdEn }), 'openwolf: command card dictionaries')
           const form = ctx.configForms.get(NS)
           const controller = createController(form)
           ctx.effect(() => () => { controller.dispose() }, 'openwolf: settings form')
@@ -535,6 +658,11 @@ if (loader !== undefined) {
               unsetField: controller.unsetField,
             }),
           }, Page))), 'openwolf: settings page')
+          ctx.effect(() => ctx.slots.inject('conversation.chat.commandview', () => ctx.slots.register({
+            name: 'conversation.chat.commandview',
+            key: 'wolf-cli',
+            locale: CMD_LOCALE_NS,
+          }, WolfCliCommandCard)), 'openwolf: /wolf-cli command card')
         },
       }
     },
