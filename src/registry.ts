@@ -9,15 +9,30 @@
  */
 
 import { mkdir, readFile, writeFile, readdir, cp, rm, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { dshPath } from './dsh-home.ts'
+
+/** Legacy registry file location (pre-DSH-home layout). */
+export function legacyRegistryPath(): string {
+  const env = process.env.DSH_WOLF_LEGACY_REGISTRY
+  if (env !== undefined && env !== '') return env
+  return join(homedir(), '.dsh-wolf-registry.json')
+}
+
+/** Whether a path is the default registry location (eligible for legacy migration). */
+function isDefaultRegistryPath(path: string): boolean {
+  const env = process.env.DSH_WOLF_REGISTRY
+  if (env !== undefined && env !== '') return false
+  return resolve(path) === resolve(registryPath())
+}
 
 /** Registry file location (env-overridable for tests). */
 export function registryPath(override?: string): string {
   if (override !== undefined) return override
   const env = process.env.DSH_WOLF_REGISTRY
   if (env !== undefined && env !== '') return env
-  return join(homedir(), '.dsh-wolf-registry.json')
+  return dshPath('data', 'dsh-openwolf', 'registry.json')
 }
 
 /** One registered project. */
@@ -38,11 +53,21 @@ async function readRegistry(path: string): Promise<RegistryDoc> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as RegistryDoc
   } catch {
-    return DEFAULT_DOC
+    if (!isDefaultRegistryPath(path)) return DEFAULT_DOC
+    // Compatibility migration: the old global registry lived at
+    // ~/.dsh-wolf-registry.json; read it once and persist to the DSH home.
+    try {
+      const legacy = JSON.parse(await readFile(legacyRegistryPath(), 'utf8')) as RegistryDoc
+      await writeRegistry(path, legacy)
+      return legacy
+    } catch {
+      return DEFAULT_DOC
+    }
   }
 }
 
 async function writeRegistry(path: string, doc: RegistryDoc): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
   await writeFile(path, `${JSON.stringify(doc, null, 2)}\n`, 'utf8')
 }
 

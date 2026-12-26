@@ -149,7 +149,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 
 ## 它会创建什么
 
-首次扫描会在工作区创建 `.dshwolf/` 目录：
+首次扫描会在工作区创建 `.dshwolf/` 目录（目录名固定，不提供改名选项）：
 
 | 文件 | 用途 |
 |------|------|
@@ -163,7 +163,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | `hooks/` | 会话状态、扫描状态（git HEAD 钉住）、压缩前快照 |
 | `hooks/sessions/` | 每个会话独立的状态文件（范围读、重复读、预算告警） |
 | `config.json` | 工作区级配置：按 agent 的摘要预算、状态文件预算、dashboard 端口 |
-| `.gitignore` | 让 `.dshwolf/` 保持未跟踪（已存在的用户 `.gitignore` 不覆盖） |
+| `.gitignore` | 仅在首次创建 `.dshwolf/` 时生成，让 brain 默认保持未跟踪；之后用户修改或删除都不会被改回，团队共享时可直接改写/删除它 |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
 | `archive/` | `memory archive` 归档的旧记忆行 |
@@ -317,7 +317,7 @@ cron 用的。
 ## 环境要求
 
 - Node.js **>= 20.19.0**（`engines.node`）
-- DeepSeek Harness **^0.4.0-alpha.1**（`engines.dsh`）
+- DeepSeek Harness **^0.4.0-alpha.2**（`engines.dsh`）
 - 运行时用到的宿主包（`peerDependencies`）：
   `@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、
   `@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`，
@@ -325,10 +325,12 @@ cron 用的。
 - 任意 DeepSeek Harness profile（`web`、`headless`、…）
 - Windows、macOS 或 Linux
 
-已在 DSH `0.4.0-alpha.1` 上验证加载（`wolf_*` 工具与技能均正常注册）。
+已在 DSH `0.4.0-alpha.2` 上验证加载（`wolf_*` 工具与技能均正常注册）。
 
-> **支持门槛：从 DSH 0.4.0-alpha.1 开始。** 更早的宿主（包括 0.3.0-rc.5 与 0.3.x）
-> 不受支持，会按 `engines.dsh` 被 DSH 拒绝加载；本包不维护 0.3.x 兼容分支。
+> **支持门槛：从 DSH 0.4.0-alpha.2 开始。** 单工作区多文件夹（工作区总记忆）依赖
+> alpha.2 才提供的 `workspaceRegistry` 多目录资源 API，0.4.0-alpha.1 及更早宿主
+> （包括 0.3.0-rc.5 与 0.3.x）不受支持，会按 `engines.dsh` 被 DSH 拒绝加载；本包不
+> 维护旧版本兼容分支。
 
 > 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准 —— 插件市场按它们
 > 判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际
@@ -347,6 +349,8 @@ cron 用的。
     enabled: true             # 总开关
     workspaceMode: all        # all | only（仅列出的工作区）| except（排除列出的工作区）
     workspaces: []            # 工作区根目录列表；一行路径/数组一项，支持 ~ 与带引号粘贴
+    workspaceIds: []          # DSH 工作区 ID 列表（优先于路径列表；同一主目录可有多个工作区）
+    workspaceMemory: auto     # auto（多文件夹时创建总记忆）| always | never
     maxMapBytes: 16384        # wolf_map 返回地图文本的上限（字节）
     maxFileBytes: 65536       # 超过此大小的文件只列不读
     maxFiles: 4000            # 每个工作区扫描文件数上限
@@ -374,6 +378,19 @@ cron 用的。
 `except` 排除列出的工作区；`all` 对所有工作区生效。未生效的工作区里 `wolf_*` 工具
 会直接报错，会话摘要、读写拦截、watcher 与自动重扫都会跳过，也不会在该工作区创建
 `.dshwolf/`。`enabled: false` 则全局关闭。
+
+**多文件夹工作区与 scope 边界**：DSH 工作区环境的目录资源达到两个及以上时
+（`workspaceMemory: auto`，或 `always` 强制），跨 scope 的总记忆放在
+`$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/`（`STATUS.md`、`cerebrum.md`、
+`memory.md`、`buglog.json`、`scopes.json`、`workspace.json` 等），会话运行时状态在
+`$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`，可重建缓存（如
+buglog FTS）在 `$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`。单文件夹工作区
+继续只使用 `<folder>/.dshwolf/`。任意嵌套目录里的 `.dshwolf/` 是 scope 边界：父 scope
+的地图扫描不进入该子树，`wolf_map` 会列出被排除的嵌套 scope；跨 scope 的读写不会被
+记入父 scope。`wolf_status` / `wolf_learn` / `wolf_bug` 支持
+`target: 'workspace'` 显式读写工作区总记忆，默认写当前 scope。工作区 ID 筛选优先于
+旧路径列表；会话未解析到工作区时回退到路径匹配。旧的 `~/.dsh-wolf-registry.json`
+会在首次使用时迁移到 `$DSH_HOME/data/dsh-openwolf/registry.json`。
 
 **工作区生效开关就是信任边界。** 生效的工作区里插件完整注入并工作（包括
 `.dshwolf/OPENWOLF.md` 与记忆学习到的内容）；未生效的工作区整体停用，不做“部分

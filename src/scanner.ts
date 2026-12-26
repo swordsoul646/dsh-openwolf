@@ -14,7 +14,7 @@ import { describeFile } from './description.ts'
 import { extractSymbolsLezer, lezerAvailableFor } from './lezer.ts'
 import { isSensitiveFile } from './brain.ts'
 import { applyImportGraph, extractImportSpecifiers, sha256Hex } from './query.ts'
-import type { CodeMap, DirEntry, FileDigest, FileEntry, ScanOptions, SymbolLine } from './types.ts'
+import type { CodeMap, DirEntry, FileDigest, FileEntry, ScanOptions, ScopeBoundary, SymbolLine } from './types.ts'
 
 /** POSIX-ify a relative path. */
 export function toPosix(relPath: string): string {
@@ -24,6 +24,19 @@ export function toPosix(relPath: string): string {
 const MAX_SYMBOLS_PER_FILE = 16
 const SUMMARY_MAX_LEN = 140
 const PREVIEW_DEFAULT_BYTES = 4096
+
+/** Default directory name that marks a nested scope boundary. */
+export const DEFAULT_SCOPE_MARKERS = ['.dshwolf']
+
+/**
+ * Normalize the scope marker names for one scan. Only single-segment names can
+ * be a marker directory; an empty configuration falls back to the default.
+ */
+export function scopeMarkersOf(opts: Pick<ScanOptions, 'scopeMarkers'>): string[] {
+  const configured = opts.scopeMarkers ?? DEFAULT_SCOPE_MARKERS
+  const names = [...new Set(configured.filter((name) => name !== '' && !name.includes('/') && !name.includes('\\')))]
+  return names.length > 0 ? names : [...DEFAULT_SCOPE_MARKERS]
+}
 
 /** Built-in scan exclusions shared by the plugin, dashboard and CLI. */
 export const DEFAULT_IGNORE_PATTERNS = [
@@ -171,10 +184,32 @@ export async function poolMap<T, R>(items: readonly T[], limit: number, fn: (ite
   return out
 }
 
-/** List workspace-relative file paths honoring ignore rules (no analysis). */
-export async function walkFiles(root: string, opts: ScanOptions): Promise<string[]> {
+/** Result of a traversal with nested scope boundaries resolved. */
+export interface WalkResult {
+  /** Workspace-relative POSIX file paths, sorted. */
+  files: string[]
+  /** Nested scope boundaries confirmed by the traversal (never the root). */
+  scopes: ScopeBoundary[]
+  /** Directories whose contents could not be read (workspace-relative). */
+  unreadableDirs: string[]
+}
+
+/**
+ * Walk the workspace tree once, calling `onFile` for every scanned file. Nested
+ * scope boundaries (directories containing a marker dir) prune the whole
+ * subtree; the root's own marker is content-ignored, never a boundary. The
+ * boundary check reads the raw `readdir` entries before ignore rules, because
+ * the marker is a hidden dot-directory.
+ */
+async function walkTree(
+  root: string,
+  opts: ScanOptions,
+  onFile: (rel: string, abs: string) => void | Promise<void>,
+): Promise<{ scopes: ScopeBoundary[]; unreadableDirs: string[] }> {
   const ignore = await buildIgnoreContext(root, opts)
-  const out: string[] = []
+  const markers = new Set(scopeMarkersOf(opts))
+  const scopes: ScopeBoundary[] = []
+  const unreadableDirs: string[] = []
   const stack: Array<{ dirAbs: string; dirRel: string }> = [{ dirAbs: root, dirRel: '' }]
   while (stack.length > 0) {
     const { dirAbs, dirRel } = stack.pop()!
@@ -182,10 +217,30 @@ export async function walkFiles(root: string, opts: ScanOptions): Promise<string
     try {
       entries = await readdir(dirAbs, { withFileTypes: true })
     } catch {
+      if (dirRel !== '') unreadableDirs.push(toPosix(dirRel))
       continue
     }
+    // Boundary detection on the raw entries, before isIgnored: `.dshwolf` is a
+    // hidden dot-directory and would be filtered out when hidden=false, while
+    // the parent directory is still scanned. A nested marker prunes the subtree
+    // without entering it; the root's own marker only gets skipped as content.
+    if (dirRel !== '') {
+      const marker = entries.find((entry) => entry.isDirectory() && markers.has(entry.name))
+      if (marker !== undefined) {
+        scopes.push({ path: toPosix(dirRel), marker: marker.name })
+        continue
+      }
+    }
+    entries.sort((a, b) => {
+      const aIsDir = a.isDirectory() ? 0 : 1
+      const bIsDir = b.isDirectory() ? 0 : 1
+      if (aIsDir !== bIsDir) return aIsDir - bIsDir
+      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+    })
     for (const entry of entries) {
       const rel = dirRel === '' ? entry.name : `${dirRel}/${entry.name}`
+      // The root's own brain directory is infrastructure, not map content.
+      if (dirRel === '' && entry.isDirectory() && markers.has(entry.name)) continue
       if (isIgnored(rel, entry.isDirectory(), ignore)) continue
       if (entry.isDirectory()) {
         const childAbs = `${dirAbs}/${entry.name}`
@@ -194,11 +249,30 @@ export async function walkFiles(root: string, opts: ScanOptions): Promise<string
       }
       else if (entry.isFile()) {
         if (isSensitiveFile(rel)) continue // secrets never enter the index
-        out.push(toPosix(rel))
+        await onFile(toPosix(rel), `${dirAbs}/${entry.name}`)
       }
     }
   }
-  return out.sort()
+  scopes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  unreadableDirs.sort()
+  return { scopes, unreadableDirs }
+}
+
+/**
+ * Walk the workspace tree and return file paths plus confirmed scope
+ * boundaries, honoring ignore rules and pruning nested scopes.
+ */
+export async function walkWorkspace(root: string, opts: ScanOptions): Promise<WalkResult> {
+  const files: string[] = []
+  const { scopes, unreadableDirs } = await walkTree(root, opts, (rel) => {
+    files.push(rel)
+  })
+  return { files: files.sort(), scopes, unreadableDirs }
+}
+
+/** List workspace-relative file paths honoring ignore rules (no analysis). */
+export async function walkFiles(root: string, opts: ScanOptions): Promise<string[]> {
+  return (await walkWorkspace(root, opts)).files
 }
 
 /** A map shape usable as a durable-index baseline (see WolfBrain.readAnatomyIndex). */
@@ -223,7 +297,8 @@ export async function refreshMapFromIndex(
   opts: ScanOptions,
 ): Promise<{ map: CodeMap; reused: number; analyzed: number }> {
   const started = Date.now()
-  const paths = await walkFiles(root, opts)
+  const walked = await walkWorkspace(root, opts)
+  const paths = walked.files
   const base = root.replace(/[\\/]+$/, '')
   const indexed = new Map((index?.files ?? []).map((f) => [f.path, f]))
   const work: Array<{ rel: string; entry: FileEntry | null }> = []
@@ -268,6 +343,8 @@ export async function refreshMapFromIndex(
     skippedFiles: 0,
     truncated: false,
     elapsedMs: Date.now() - started,
+    scopes: walked.scopes,
+    ...(walked.unreadableDirs.length > 0 ? { unreadableDirs: walked.unreadableDirs } : {}),
   }
   return { map, reused, analyzed }
 }
@@ -279,52 +356,25 @@ export async function refreshMapFromIndex(
  */
 export async function scanCodebase(root: string, opts: ScanOptions): Promise<CodeMap> {
   const started = Date.now()
-  const ignore = await buildIgnoreContext(root, opts)
   const candidates: Array<{ abs: string; rel: string; size: number; mtimeMs: number }> = []
   let skippedFiles = 0
   let truncated = false
   let scanned = 0
 
-  const stack: Array<{ dirAbs: string; dirRel: string }> = [{ dirAbs: root, dirRel: '' }]
-  while (stack.length > 0) {
-    const { dirAbs, dirRel } = stack.pop()!
-    let entries
+  const { scopes, unreadableDirs } = await walkTree(root, opts, async (rel, abs) => {
+    if (scanned >= opts.maxFiles) {
+      truncated = true
+      skippedFiles++
+      return
+    }
+    scanned++
     try {
-      entries = await readdir(dirAbs, { withFileTypes: true })
+      const st = await stat(abs)
+      candidates.push({ abs, rel, size: st.size, mtimeMs: st.mtimeMs })
     } catch {
-      continue
+      skippedFiles++
     }
-    // Deterministic order: directories first, then files, both by name.
-    entries.sort((a, b) => {
-      const aIsDir = a.isDirectory() ? 0 : 1
-      const bIsDir = b.isDirectory() ? 0 : 1
-      if (aIsDir !== bIsDir) return aIsDir - bIsDir
-      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
-    })
-    for (const entry of entries) {
-      const rel = dirRel === '' ? entry.name : `${dirRel}/${entry.name}`
-      if (isIgnored(rel, entry.isDirectory(), ignore)) continue
-      if (entry.isDirectory()) {
-        const childAbs = `${dirAbs}/${entry.name}`
-        if (await isVirtualenvDir(childAbs)) continue
-        stack.push({ dirAbs: childAbs, dirRel: rel })
-      } else if (entry.isFile()) {
-        if (isSensitiveFile(rel)) continue // secrets never enter the index
-        if (scanned >= opts.maxFiles) {
-          truncated = true
-          skippedFiles++
-          continue
-        }
-        scanned++
-        try {
-          const st = await stat(`${dirAbs}/${entry.name}`)
-          candidates.push({ abs: `${dirAbs}/${entry.name}`, rel: toPosix(rel), size: st.size, mtimeMs: st.mtimeMs })
-        } catch {
-          skippedFiles++
-        }
-      }
-    }
-  }
+  })
 
   const analyzed = await poolMap(candidates, SCAN_CONCURRENCY, (c) =>
     analyzeFile(c.abs, c.size, c.mtimeMs, opts).then((entry) => {
@@ -360,6 +410,8 @@ export async function scanCodebase(root: string, opts: ScanOptions): Promise<Cod
     skippedFiles,
     truncated,
     elapsedMs: Date.now() - started,
+    scopes,
+    ...(unreadableDirs.length > 0 ? { unreadableDirs } : {}),
   }
 }
 
@@ -389,12 +441,32 @@ export function dirsFromFiles(files: FileEntry[]): DirEntry[] {
  * durable index so unscanned entries survive; totals and directory aggregates
  * are recomputed from the merged file list.
  */
-export function mergePartialMap(map: CodeMap, previous: Pick<CodeMap, 'files'>): CodeMap {
+export function mergePartialMap(
+  map: CodeMap,
+  previous: Pick<CodeMap, 'files'> & { scopes?: ScopeBoundary[] },
+  excludedPrefixes: readonly string[] = [],
+): CodeMap {
   const seen = new Set(map.files.map((f) => f.path))
+  const currentScopes = map.scopes ?? []
+  const confirmed = new Set(currentScopes.map((scope) => scope.path))
+  const unreadable = map.unreadableDirs ?? []
+  // A partial scan cannot confirm boundaries inside directories it could not
+  // read, so keep the previous records for those unvisited regions only.
+  const retained = (previous.scopes ?? []).filter((scope) =>
+    !confirmed.has(scope.path) &&
+    unreadable.some((dir) => scope.path === dir || scope.path.startsWith(`${dir}/`)))
+  const scopes = [...currentScopes, ...retained]
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const excluded = [...new Set([
+    ...excludedPrefixes,
+    ...scopes.map((scope) => scope.path),
+  ])].filter((prefix) => prefix !== '')
+  const isExcluded = (path: string): boolean =>
+    excluded.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
   // Re-resolve imports against the merged set (a capped scan may not have seen
   // every target) without mutating the caller's entries.
   const files = applyImportGraph(
-    [...map.files, ...previous.files.filter((f) => !seen.has(f.path))].map((f) => ({ ...f })),
+    [...map.files, ...previous.files.filter((f) => !seen.has(f.path) && !isExcluded(f.path))].map((f) => ({ ...f })),
   )
   return {
     ...map,
@@ -403,6 +475,7 @@ export function mergePartialMap(map: CodeMap, previous: Pick<CodeMap, 'files'>):
     totalFiles: files.length,
     totalLines: files.reduce((sum, f) => sum + f.lines, 0),
     totalBytes: files.reduce((sum, f) => sum + f.size, 0),
+    scopes,
   }
 }
 

@@ -17,6 +17,9 @@ export function renderMap(map: CodeMap, maxBytes: number): { text: string; trunc
   const lines: string[] = []
   const head = `# Code Map\nGenerated ${new Date(map.scannedAt).toISOString()} · ${map.totalFiles} files · ${map.totalLines} lines · ${(map.elapsedMs / 1000).toFixed(2)}s\n`
   lines.push(head.replace(/\n$/, ''))
+  if ((map.scopes ?? []).length > 0) {
+    lines.push(`Nested scopes excluded: ${map.scopes!.map((scope) => `${scope.path} (${scope.marker})`).join(', ')}`)
+  }
 
   const dirGroups = new Map<string, typeof map.files>()
   for (const file of map.files) {

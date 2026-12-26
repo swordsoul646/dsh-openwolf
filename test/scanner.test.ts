@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   scanCodebase, summarizeFile, resolveInside, dirsFromFiles, refreshMapFromIndex,
-  mergePartialMap, DEFAULT_IGNORE_PATTERNS,
+  mergePartialMap, walkWorkspace, DEFAULT_IGNORE_PATTERNS,
 } from '../src/scanner.ts'
 import type { ScanOptions } from '../src/types.ts'
 
@@ -184,5 +184,106 @@ test('partial scans merge with the previous index instead of dropping entries', 
     assert.deepEqual(merged.files.map((f) => f.path).sort(), ['a.ts', 'b.ts'])
   } finally {
     await rm(partialRoot, { recursive: true, force: true })
+  }
+})
+
+test('nested .dshwolf boundaries prune subtrees and are reported', async () => {
+  const scopeRoot = await mkdtemp(join(tmpdir(), 'openwolf-scope-'))
+  try {
+    await mkdir(join(scopeRoot, 'src'), { recursive: true })
+    await mkdir(join(scopeRoot, 'sub', '.dshwolf'), { recursive: true })
+    await mkdir(join(scopeRoot, 'sub', 'deep'), { recursive: true })
+    await mkdir(join(scopeRoot, '.dshwolf'), { recursive: true })
+    await writeFile(join(scopeRoot, 'src', 'app.ts'), 'export const app = 1\n')
+    await writeFile(join(scopeRoot, 'sub', 'inner.ts'), 'export const inner = 1\n')
+    await writeFile(join(scopeRoot, 'sub', 'deep', 'deeper.ts'), 'export const deeper = 1\n')
+    await writeFile(join(scopeRoot, '.dshwolf', 'anatomy.md'), '# brain\n')
+
+    const map = await scanCodebase(scopeRoot, opts)
+    assert.deepEqual(map.files.map((f) => f.path), ['src/app.ts'])
+    assert.deepEqual(map.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+
+    // Root's own marker never prunes the root; it stays content-ignored even
+    // when hidden entries are scanned, and detection is independent of hidden.
+    const hiddenMap = await scanCodebase(scopeRoot, { ...opts, hidden: true })
+    assert.deepEqual(hiddenMap.files.map((f) => f.path), ['src/app.ts'])
+    assert.deepEqual(hiddenMap.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+
+    const walked = await walkWorkspace(scopeRoot, opts)
+    assert.deepEqual(walked.files, ['src/app.ts'])
+    assert.deepEqual(walked.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+  } finally {
+    await rm(scopeRoot, { recursive: true, force: true })
+  }
+})
+
+test('scope marker configuration recognizes custom names but not .wolf by default', async () => {
+  const markerRoot = await mkdtemp(join(tmpdir(), 'openwolf-marker-'))
+  try {
+    await mkdir(join(markerRoot, 'sub', '.wolf'), { recursive: true })
+    await mkdir(join(markerRoot, 'mod', '.custom'), { recursive: true })
+    await writeFile(join(markerRoot, 'sub', 'keep.ts'), 'export const keep = 1\n')
+    await writeFile(join(markerRoot, 'sub', '.wolf', 'note.ts'), 'export const note = 1\n')
+    await writeFile(join(markerRoot, 'mod', 'keep.ts'), 'export const keepMod = 1\n')
+    await writeFile(join(markerRoot, 'mod', '.custom', 'note.ts'), 'export const noteMod = 1\n')
+
+    // `.wolf` is not a boundary: the parent still indexes its sibling files.
+    const byDefault = await scanCodebase(markerRoot, { ...opts, hidden: true })
+    assert.ok(byDefault.files.some((f) => f.path === 'sub/keep.ts'))
+    assert.ok(byDefault.files.some((f) => f.path === 'mod/keep.ts'))
+    assert.ok(byDefault.files.some((f) => f.path === 'mod/.custom/note.ts'))
+    assert.deepEqual(byDefault.scopes, [])
+
+    const custom = await scanCodebase(markerRoot, {
+      ...opts, hidden: true, scopeMarkers: ['.dshwolf', '.custom'],
+    })
+    assert.ok(custom.files.some((f) => f.path === 'sub/.wolf/note.ts'))
+    assert.ok(!custom.files.some((f) => f.path.startsWith('mod/')))
+    assert.deepEqual(custom.scopes, [{ path: 'mod', marker: '.custom' }])
+  } finally {
+    await rm(markerRoot, { recursive: true, force: true })
+  }
+})
+
+test('partial merge drops entries under confirmed boundaries but keeps cap-unscanned files', async () => {
+  const mergeRoot = await mkdtemp(join(tmpdir(), 'openwolf-scope-merge-'))
+  try {
+    await mkdir(join(mergeRoot, 'sub'), { recursive: true })
+    await writeFile(join(mergeRoot, 'a.ts'), 'export const a = 1\n')
+    await writeFile(join(mergeRoot, 'b.ts'), 'export const b = 1\n')
+    await writeFile(join(mergeRoot, 'sub', 'x.ts'), 'export const x = 1\n')
+    const full = await scanCodebase(mergeRoot, opts)
+    assert.ok(full.files.some((f) => f.path === 'sub/x.ts'))
+    assert.deepEqual(full.scopes, [])
+
+    await mkdir(join(mergeRoot, 'sub', '.dshwolf'), { recursive: true })
+    const partial = await scanCodebase(mergeRoot, { ...opts, maxFiles: 1 })
+    assert.equal(partial.truncated, true)
+    assert.deepEqual(partial.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+    assert.ok(!partial.files.some((f) => f.path === 'sub/x.ts'))
+
+    const merged = mergePartialMap(partial, full, partial.scopes!.map((scope) => scope.path))
+    assert.deepEqual(merged.files.map((f) => f.path).sort(), ['a.ts', 'b.ts'])
+    assert.deepEqual(merged.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+  } finally {
+    await rm(mergeRoot, { recursive: true, force: true })
+  }
+})
+
+test('removing a scope marker reindexes the subtree and removes the boundary', async () => {
+  const toggleRoot = await mkdtemp(join(tmpdir(), 'openwolf-scope-toggle-'))
+  try {
+    await mkdir(join(toggleRoot, 'sub', '.dshwolf'), { recursive: true })
+    await writeFile(join(toggleRoot, 'sub', 'x.ts'), 'export const x = 1\n')
+    const bounded = await scanCodebase(toggleRoot, opts)
+    assert.deepEqual(bounded.files, [])
+    assert.deepEqual(bounded.scopes, [{ path: 'sub', marker: '.dshwolf' }])
+
+    await rm(join(toggleRoot, 'sub', '.dshwolf'), { recursive: true, force: true })
+    const reopened = await scanCodebase(toggleRoot, opts)
+    assert.deepEqual(reopened.files.map((f) => f.path), ['sub/x.ts'])
+    assert.deepEqual(reopened.scopes, [])
+  } finally {
+    await rm(toggleRoot, { recursive: true, force: true })
   }
 })

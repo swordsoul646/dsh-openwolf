@@ -12,6 +12,7 @@ import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
 import { startDashboard } from '../lib/dashboard.js'
 import { parseCron, dueTasks, nextMinuteDelay } from '../lib/cron.js'
 import { listProjects, registerProject, unregisterProject, backupBrain, listBackups, restoreBrain } from '../lib/registry.js'
+import { resolveDshHome } from '../lib/dsh-home.js'
 import { importOpenWolf } from '../lib/import-openwolf.js'
 import { diagnoseProfile, cleanProfile, UPSTREAM_PACKAGE } from '../lib/harness-profile.js'
 import { stat, readFile, writeFile, rm, mkdir, chmod, readdir, realpath } from 'node:fs/promises'
@@ -49,7 +50,10 @@ async function scanWithDurableMerge(brain, dir) {
   if (partial) {
     const existing = await brain.readAnatomyIndex()
     if (existing !== null && existing.files.length > 0) {
-      return { map: mergePartialMap(scanned, existing), partial: true }
+      return {
+        map: mergePartialMap(scanned, existing, (scanned.scopes ?? []).map((scope) => scope.path)),
+        partial: true,
+      }
     }
   }
   return { map: scanned, partial }
@@ -270,6 +274,7 @@ async function runCronAction(dir, action, io) {
     total_files: map.totalFiles,
     total_lines: map.totalLines,
     ...(partial ? { partial: true } : {}),
+    scopes: map.scopes ?? [],
   })
   await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
   await brain.syncAnatomy(map)
@@ -514,7 +519,7 @@ async function removeOwnDaemonRecord(pidPath, pid) {
 function profilesDirOf() {
   return process.env.DSH_WOLF_PROFILES_DIR !== undefined
     ? resolve(process.env.DSH_WOLF_PROFILES_DIR)
-    : join(homedir(), '.dsh', 'profiles')
+    : join(resolveDshHome(), 'profiles')
 }
 
 /** Render stale insert locations as `cordis.patch.yml:142-144` (comma-separated). */
@@ -603,6 +608,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           total_files: map.totalFiles,
           total_lines: map.totalLines,
           ...(partial ? { partial: true } : {}),
+          scopes: map.scopes ?? [],
         })
         await brain.writeScanManifest(map.files.map((f) => ({ path: f.path, size: f.size, mtimeMs: f.mtimeMs ?? 0 })))
         await brain.syncAnatomy(map)

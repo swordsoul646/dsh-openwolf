@@ -21,6 +21,12 @@ export interface WorkspaceScope {
   mode: WorkspaceMode
   /** Workspace root paths, one per entry (`~` and surrounding quotes are accepted). */
   workspaces: readonly string[]
+  /**
+   * DSH workspace ids selected for `only`/`except`. When non-empty and the
+   * current session resolves to a workspace id, the id list wins; otherwise
+   * matching falls back to the legacy path list.
+   */
+  workspaceIds?: readonly string[]
 }
 
 /**
@@ -59,6 +65,7 @@ export function normalizeWorkspacePath(
  * @param scope - the current global switch and workspace list mode.
  * @param platform - platform the paths are compared on.
  * @param home - home directory used for `~` expansion.
+ * @param workspaceId - DSH workspace id for the current session, when known.
  * @returns true when the workspace is in scope.
  */
 export function isWorkspaceEnabled(
@@ -66,13 +73,20 @@ export function isWorkspaceEnabled(
   scope: WorkspaceScope,
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
+  workspaceId?: string,
 ): boolean {
   if (!scope.enabled) return false
   if (scope.mode === 'all') return true
-  const target = normalizeWorkspacePath(root, platform, home)
-  const listed = scope.workspaces
-    .map((entry) => normalizeWorkspacePath(entry, platform, home))
-    .filter((entry) => entry !== '')
-  const hit = target !== '' && listed.includes(target)
+  const ids = (scope.workspaceIds ?? []).map((entry) => entry.trim()).filter((entry) => entry !== '')
+  let hit: boolean
+  if (ids.length > 0 && workspaceId !== undefined && workspaceId !== '') {
+    hit = ids.includes(workspaceId)
+  } else {
+    const target = normalizeWorkspacePath(root, platform, home)
+    const listed = scope.workspaces
+      .map((entry) => normalizeWorkspacePath(entry, platform, home))
+      .filter((entry) => entry !== '')
+    hit = target !== '' && listed.includes(target)
+  }
   return scope.mode === 'only' ? hit : !hit
 }

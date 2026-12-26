@@ -175,7 +175,7 @@ need a manual command) is in [Initialize and Keep It Fresh](#initialize-and-keep
 
 ## What It Creates
 
-The first scan creates a `.dshwolf/` directory in your workspace:
+The first scan creates a `.dshwolf/` directory in your workspace (the name is fixed; it cannot be renamed):
 
 | File | Purpose |
 |------|---------|
@@ -189,7 +189,7 @@ The first scan creates a `.dshwolf/` directory in your workspace:
 | `hooks/` | Session state, scan state (git HEAD pin), precompact snapshots |
 | `hooks/sessions/` | Per-session state files (ranged reads, duplicate reads, budget warnings) |
 | `config.json` | Workspace-level config: per-agent digest budgets, state-file budgets, dashboard port |
-| `.gitignore` | Keeps `.dshwolf/` untracked (an existing user `.gitignore` is not overwritten) |
+| `.gitignore` | Generated only when the `.dshwolf/` directory is first created so the brain stays untracked by default; a user-edited or deliberately removed `.gitignore` is never rewritten, so teams can share the brain directly |
 | `OPENWOLF.md` | The operating protocol your agents follow |
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
 | `archive/` | Old memory rows moved by `memory archive` |
@@ -355,7 +355,7 @@ own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
 ## Requirements
 
 - Node.js **>= 20.19.0** (`engines.node`)
-- DeepSeek Harness **^0.4.0-alpha.1** (`engines.dsh`)
+- DeepSeek Harness **^0.4.0-alpha.2** (`engines.dsh`)
 - Host packages used at runtime (`peerDependencies`): `@deepseek-ai/dsh-tools`,
   `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session`
   at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`; `@deepseek-ai/schemastery`
@@ -363,11 +363,13 @@ own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
 - A DeepSeek Harness profile (any: `web`, `headless`, …)
 - Windows, macOS, or Linux
 
-Verified to load on DSH `0.4.0-alpha.1` (the `wolf_*` tools and skills register).
+Verified to load on DSH `0.4.0-alpha.2` (the `wolf_*` tools and skills register).
 
-> **Support floor: DSH 0.4.0-alpha.1.** Earlier hosts (including 0.3.0-rc.5 and
-> 0.3.x) are unsupported and are refused by DSH per `engines.dsh`; this package
-> does not maintain a 0.3.x compatibility branch.
+> **Support floor: DSH 0.4.0-alpha.2.** Multi-folder workspaces (workspace total
+> memory) depend on the multi-directory `workspaceRegistry` resource API that
+> arrives in alpha.2. Hosts at 0.4.0-alpha.1 or earlier (including 0.3.0-rc.5
+> and 0.3.x) are unsupported and are refused by DSH per `engines.dsh`; this
+> package does not maintain an older-version compatibility branch.
 
 > The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is
 > what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer
@@ -389,6 +391,8 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     enabled: true             # master switch
     workspaceMode: all        # all | only (listed workspaces) | except (all but listed)
     workspaces: []            # workspace root paths; ~ and quoted pastes are accepted
+    workspaceIds: []          # DSH workspace ids (preferred over paths; several workspaces may share a directory)
+    workspaceMemory: auto     # auto (when the workspace has 2+ folders) | always | never
     maxMapBytes: 16384        # cap on the map text returned by wolf_map (bytes)
     maxFileBytes: 65536       # files larger than this are listed, not opened
     maxFiles: 4000            # hard cap on scanned files per workspace
@@ -417,6 +421,25 @@ the listed workspaces; `except` excludes them; `all` activates it everywhere. In
 an out-of-scope workspace `wolf_*` tools return an error, and the session digest,
 read/write interception, watchers and auto-rescan are skipped without creating a
 `.dshwolf/` directory. `enabled: false` turns the plugin off globally.
+
+**Multi-folder workspaces and scope boundaries:** when a DSH workspace
+environment exposes two or more directory resources (`workspaceMemory: auto`,
+or `always` to force it; `never` disables it), cross-scope total memory lives
+in `$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/` (`STATUS.md`,
+`cerebrum.md`, `memory.md`, `buglog.json`, `scopes.json`, `workspace.json`, …),
+session runtime state in
+`$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`, and
+rebuildable caches (such as the buglog FTS index) in
+`$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`. Single-folder
+workspaces keep using only `<folder>/.dshwolf/`. A nested `.dshwolf/` marks a
+scope boundary: the parent map never enters that subtree and `wolf_map` lists
+the excluded nested scopes; cross-scope reads/writes are not recorded in the
+parent scope. `wolf_status` / `wolf_learn` / `wolf_bug` accept
+`target: 'workspace'` to read/write workspace total memory explicitly (the
+default is the current scope). Workspace-id filtering takes precedence over
+the legacy path list, falling back to paths when the session does not resolve
+to a workspace. The old `~/.dsh-wolf-registry.json` is migrated on first use
+to `$DSH_HOME/data/dsh-openwolf/registry.json`.
 
 **The workspace switch is the trust boundary.** An enabled workspace runs the
 full plugin (including `.dshwolf/OPENWOLF.md` and learned memory content); an

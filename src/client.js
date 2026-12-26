@@ -43,7 +43,9 @@ if (loader !== undefined) {
         // Workspace scope and master switch.
         { key: 'enabled', group: 'workspace', kind: 'bool' },
         { key: 'workspaceMode', group: 'workspace', kind: 'enum', options: ['all', 'only', 'except'] },
+        { key: 'workspaceIds', group: 'workspace', kind: 'workspaceIds' },
         { key: 'workspaces', group: 'workspace', kind: 'list' },
+        { key: 'workspaceMemory', group: 'workspace', kind: 'enum', options: ['auto', 'always', 'never'] },
         // Session digest and tool interception.
         { key: 'digestEnabled', group: 'session', kind: 'bool' },
         { key: 'sessionDigestBudgetTokens', group: 'session', kind: 'number' },
@@ -68,7 +70,6 @@ if (loader !== undefined) {
         { key: 'sortBy', group: 'map', kind: 'enum', options: ['path', 'size'] },
         // Brain and bundled skills.
         { key: 'brainEnabled', group: 'brain', kind: 'bool' },
-        { key: 'brainDir', group: 'brain', kind: 'string' },
         { key: 'skillsEnabled', group: 'brain', kind: 'bool' },
         // Bash output governor.
         { key: 'bashOutputMode', group: 'bash', kind: 'enum', options: ['off', 'suggest', 'on'] },
@@ -91,7 +92,7 @@ if (loader !== undefined) {
         rejectedHint: '若反复被拒绝：profile 里可能残留旧的 openwolf insert 行，或同时安装了上游 dsh-openwolf。运行 `dshwolf harness status` 查看；`dshwolf harness clean --write` 可清理旧行。',
         failed: '保存失败',
         loading: '正在读取设置…',
-        unavailable: '当前 DSH 未提供设置服务（需要 0.4.0-alpha.1 或更新版本）',
+        unavailable: '当前 DSH 未提供设置服务（需要 0.4.0-alpha.2 或更新版本）',
         notWritable: '当前配置不可写入',
         dirty: '有未保存的修改',
         invalid: '格式不正确',
@@ -109,6 +110,15 @@ if (loader !== undefined) {
         'f.workspaces.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。在工作区生效即视为信任其 .dshwolf 内容；未生效的工作区里插件完全不工作。',
         'f.workspaces.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
         'f.workspaces.loading': '正在读取工作区列表…',
+        'f.workspaceIds': '工作区（按 ID）',
+        'f.workspaceIds.hint': '按 DSH 工作区 ID 勾选生效范围（优先于路径列表）；同一主目录可有多个工作区。总记忆位置：$DSH_HOME/data/dsh-openwolf/workspaces/<id>/。',
+        'f.workspaceIds.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
+        'f.workspaceIds.loading': '正在读取工作区列表…',
+        'f.workspaceMemory': '工作区总记忆',
+        'f.workspaceMemory.hint': 'auto：工作区环境包含两个及以上目录时创建；always：始终创建；never：关闭。总记忆位于 $DSH_HOME/data/dsh-openwolf/workspaces/<id>/。',
+        'opt.workspaceMemory.auto': '自动（多文件夹时）',
+        'opt.workspaceMemory.always': '始终',
+        'opt.workspaceMemory.never': '关闭',
         'f.digestEnabled': '会话摘要',
         'f.sessionDigestBudgetTokens': '摘要预算（token）',
         'f.interceptReads': '读取拦截（anatomy 提示与重复读）',
@@ -130,7 +140,6 @@ if (loader !== undefined) {
         'f.hidden': '包含隐藏文件',
         'f.sortBy': '地图排序',
         'f.brainEnabled': '启用 .dshwolf 记忆库',
-        'f.brainDir': '记忆库目录',
         'f.skillsEnabled': '注册内置技能',
         'f.bashOutputMode': 'Bash 输出治理',
         'f.bashOutputThresholdTokens': '输出治理阈值（token）',
@@ -164,7 +173,7 @@ if (loader !== undefined) {
         rejectedHint: 'If saving keeps failing, the profile may still have a stale openwolf insert row, or the upstream dsh-openwolf plugin may be installed too. Run `dshwolf harness status`; `dshwolf harness clean --write` removes the stale row.',
         failed: 'Save failed',
         loading: 'Loading settings…',
-        unavailable: 'This DSH does not serve plugin settings (needs 0.4.0-alpha.1 or newer)',
+        unavailable: 'This DSH does not serve plugin settings (needs 0.4.0-alpha.2 or newer)',
         notWritable: 'Settings are not writable in this profile',
         dirty: 'Unsaved changes',
         invalid: 'Invalid format',
@@ -182,6 +191,15 @@ if (loader !== undefined) {
         'f.workspaces.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes. Enabling a workspace trusts its .dshwolf content; an out-of-scope workspace runs nothing.',
         'f.workspaces.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
         'f.workspaces.loading': 'Loading workspaces…',
+        'f.workspaceIds': 'Workspaces (by id)',
+        'f.workspaceIds.hint': 'Tick workspaces by DSH workspace id (preferred over the path list); one main directory can host several workspaces. Total memory lives at $DSH_HOME/data/dsh-openwolf/workspaces/<id>/.',
+        'f.workspaceIds.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
+        'f.workspaceIds.loading': 'Loading workspaces…',
+        'f.workspaceMemory': 'Workspace total memory',
+        'f.workspaceMemory.hint': 'auto: create when the workspace environment has two or more folders; always: always create; never: off. Total memory lives at $DSH_HOME/data/dsh-openwolf/workspaces/<id>/.',
+        'opt.workspaceMemory.auto': 'Auto (multi-folder)',
+        'opt.workspaceMemory.always': 'Always',
+        'opt.workspaceMemory.never': 'Off',
         'f.digestEnabled': 'Session digest',
         'f.sessionDigestBudgetTokens': 'Digest budget (tokens)',
         'f.interceptReads': 'Read interception (anatomy hints, repeated reads)',
@@ -203,7 +221,6 @@ if (loader !== undefined) {
         'f.hidden': 'Include hidden files',
         'f.sortBy': 'Map ordering',
         'f.brainEnabled': 'Enable the .dshwolf brain',
-        'f.brainDir': 'Brain directory',
         'f.skillsEnabled': 'Register bundled skills',
         'f.bashOutputMode': 'Bash output governance',
         'f.bashOutputThresholdTokens': 'Governance threshold (tokens)',
@@ -317,7 +334,7 @@ if (loader !== undefined) {
 
       /** Parse one draft back to the field's schema value. */
       function fromDraft(def, draft) {
-        if (def.key === 'workspaces') {
+        if (def.key === 'workspaces' || def.key === 'workspaceIds') {
           const list = Array.isArray(draft) ? draft : String(draft ?? '').split(/\r?\n/)
           return { ok: true, value: list.map((entry) => String(entry).trim()).filter((entry) => entry !== '') }
         }
@@ -472,6 +489,46 @@ if (loader !== undefined) {
                   h('span', { className: 'ow-workspace-main' },
                     h('span', { className: 'ow-workspace-title' }, row.title),
                     h('span', { className: 'ow-workspace-path' }, row.path)))
+              })),
+              hint, invalidNote)
+          }
+
+          if (def.key === 'workspaceIds') {
+            const currentList = Array.isArray(hasEdit ? edits.workspaceIds : values.workspaceIds)
+              ? (hasEdit ? edits.workspaceIds : values.workspaceIds)
+              : []
+            const registered = Array.isArray(workspaceSnap?.items) ? workspaceSnap.items : []
+            const idOf = (item) => String(item.workspaceId ?? item.id ?? item.path ?? '')
+            const registeredIds = new Set(registered.map(idOf).filter((id) => id !== ''))
+            const extras = currentList.filter((id) => !registeredIds.has(String(id)))
+            const rows = registered.filter((item) => idOf(item) !== '').map((item) => ({
+              id: idOf(item),
+              title: item.title || item.path || idOf(item),
+              folders: Array.isArray(item.folders) ? item.folders : (item.path ? [item.path] : []),
+              checked: currentList.includes(idOf(item)),
+            })).concat(extras.map((id) => ({ id: String(id), title: String(id), folders: [], checked: true, extra: true })))
+            const toggle = (id, checked) => {
+              const next = checked
+                ? [...currentList.filter((entry) => entry !== id), id]
+                : currentList.filter((entry) => entry !== id)
+              setEdit('workspaceIds', next)
+            }
+            const emptyText = workspaceSnap?.phase === 'pending' ? t('f.workspaceIds.loading') : t('f.workspaceIds.noList')
+            return h('div', { className: 'ow-row', key: def.key },
+              h('div', { className: 'ow-row-head' }, label, resetBtn),
+              rows.length === 0 ? h('div', { className: 'ow-hint' }, emptyText) : null,
+              h('div', { className: 'ow-workspace-list' }, rows.map((row) => {
+                const rowId = `${id}-${row.id.replace(/[^a-zA-Z0-9]+/g, '-')}`
+                return h('label', { className: 'ow-workspace', key: row.id, htmlFor: rowId },
+                  h('input', {
+                    id: rowId, type: 'checkbox', checked: row.checked, disabled: !writable,
+                    onChange: (e) => { toggle(row.id, e.target.checked) },
+                  }),
+                  h('span', { className: 'ow-workspace-main' },
+                    h('span', { className: 'ow-workspace-title' }, row.title),
+                    h('span', { className: 'ow-workspace-path' }, row.id),
+                    row.folders.length > 0 ? h('span', { className: 'ow-workspace-path' }, row.folders.join(' · ')) : null,
+                    h('span', { className: 'ow-workspace-path' }, `$DSH_HOME/data/dsh-openwolf/workspaces/${row.id}/`)))
               })),
               hint, invalidNote)
           }

@@ -34,9 +34,9 @@
 export const DEFAULT_BRAIN_DIR = '.dshwolf'
 
 import { mkdir, readFile, writeFile, rename, readdir, unlink, stat, rm } from 'node:fs/promises'
-import { join, dirname, basename } from 'node:path'
+import { join, dirname, basename, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
-import type { CodeMap } from './types.ts'
+import type { CodeMap, ScopeBoundary } from './types.ts'
 import type { CronTask } from './cron.ts'
 import { invalidateBuglogFts, searchBuglogFts } from './buglog-fts.ts'
 import { contentRootHash } from './query.ts'
@@ -136,6 +136,8 @@ export interface ScanState {
   total_lines?: number
   /** True when the last scan hit a file cap or skipped files, so the map is incomplete. */
   partial?: boolean
+  /** Nested scope boundaries confirmed by the last scan (never the root). */
+  scopes?: ScopeBoundary[]
 }
 
 /** Ledger shape (estimated fields kept for backward compat). */
@@ -240,15 +242,33 @@ export function estimateTokens(text: string, type: 'code' | 'prose' | 'mixed' = 
 export class WolfBrain {
   readonly root: string
   readonly dir: string
+  /** Directory holding session runtime state (multi-folder workspace override). */
+  readonly sessionsDir: string
+  private readonly flatSessions: boolean
 
-  constructor(root: string, dirName = DEFAULT_BRAIN_DIR) {
+  constructor(root: string, dirName = DEFAULT_BRAIN_DIR, options: { sessionsDir?: string } = {}) {
     this.root = root
-    this.dir = join(root, dirName)
+    this.dir = isAbsolute(dirName) ? dirName : join(root, dirName)
+    this.sessionsDir = options.sessionsDir ?? join(this.dir, 'hooks')
+    // An explicit sessions directory is the workspace-level `.../sessions/`
+    // path: per-session files live directly inside it, without a `hooks/` or a
+    // second `sessions/` nesting.
+    this.flatSessions = options.sessionsDir !== undefined
   }
 
   /** Create the brain directory and default files if missing (race-safe). */
   async ensure(): Promise<void> {
-    await mkdir(join(this.dir, 'hooks'), { recursive: true })
+    // Only a brand-new brain directory gets the default .gitignore. Once the
+    // directory exists, a user-owned (or deliberately removed) .gitignore is
+    // left alone so teams can share the brain without it being re-created.
+    let createdBrainDir = false
+    try {
+      await stat(this.dir)
+    } catch {
+      createdBrainDir = true
+    }
+    await mkdir(this.dir, { recursive: true })
+    await mkdir(this.sessionsDir, { recursive: true })
     await this.withLock(async () => {
       for (const file of ['STATUS.md', 'cerebrum.md', 'memory.md', 'OPENWOLF.md']) {
         const p = join(this.dir, file)
@@ -270,12 +290,14 @@ export class WolfBrain {
           await this.writeJSON(join(this.dir, file), data)
         }
       }
-      // Keep the lazily created brain out of git, the way upstream's init
-      // generates a .gitignore. A user-owned .gitignore is never overwritten.
-      try {
-        await stat(join(this.dir, '.gitignore'))
-      } catch {
-        await this.writeText(join(this.dir, '.gitignore'), '# dsh-openwolf local runtime state — keep the brain out of git.\n*\n')
+      if (createdBrainDir) {
+        // Keep the lazily created brain out of git, the way upstream's init
+        // generates a .gitignore. A user-owned .gitignore is never overwritten.
+        try {
+          await stat(join(this.dir, '.gitignore'))
+        } catch {
+          await this.writeText(join(this.dir, '.gitignore'), '# dsh-openwolf local runtime state — keep the brain out of git.\n*\n')
+        }
       }
     })
   }
@@ -615,6 +637,10 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       `Files: ${map.totalFiles} tracked · ${map.totalLines} lines · scanned ${new Date(map.scannedAt).toISOString()}`,
       '',
     ]
+    if ((map.scopes ?? []).length > 0) {
+      lines.push(`Nested scopes excluded: ${map.scopes!.map((scope) => `${scope.path} (${scope.marker})`).join(', ')}`)
+      lines.push('')
+    }
     for (const file of map.files) {
       const sym = (file.symbolLines ?? [])
         .slice(0, 5)
@@ -682,15 +708,24 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
         totalLines: map.totalLines,
         dirs: map.dirs,
         files,
+        scopes: map.scopes ?? [],
         rootHash: contentRootHash(files),
       })
     })
   }
 
-  async readAnatomyIndex(): Promise<{ scannedAt: number; totalFiles: number; totalLines: number; dirs: CodeMap['dirs']; files: CodeMap['files']; rootHash?: string } | null> {
+  async readAnatomyIndex(): Promise<{
+    scannedAt: number
+    totalFiles: number
+    totalLines: number
+    dirs: CodeMap['dirs']
+    files: CodeMap['files']
+    scopes?: ScopeBoundary[]
+    rootHash?: string
+  } | null> {
     const doc = await this.readJSON<{
       version: number; scannedAt: number; totalFiles: number; totalLines: number;
-      dirs: CodeMap['dirs']; files: CodeMap['files']; rootHash?: string
+      dirs: CodeMap['dirs']; files: CodeMap['files']; scopes?: ScopeBoundary[]; rootHash?: string
     }>(join(this.dir, 'anatomy-index.json'), {
       version: 0, scannedAt: 0, totalFiles: 0, totalLines: 0, dirs: [], files: [],
     })
@@ -700,10 +735,11 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
   // ── session + scan state ──────────────────────────────────────────────
 
   private sessionFilePath(sessionId: string): string {
-    if (sessionId === '') return join(this.dir, 'hooks/_session.json')
+    if (sessionId === '') return join(this.sessionsDir, '_session.json')
     const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'session'
     const hash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
-    return join(this.dir, 'hooks/sessions', `${safe}-${hash}.json`)
+    const dir = this.flatSessions ? this.sessionsDir : join(this.sessionsDir, 'sessions')
+    return join(dir, `${safe}-${hash}.json`)
   }
 
   private emptySession(sessionId: string): SessionState {
@@ -775,7 +811,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       // Compatibility: the legacy shared file may already belong to this exact
       // session. Never adopt a legacy file that names a different session.
       const legacy = this.normalizeSession(
-        await this.readJSON<unknown>(join(this.dir, 'hooks/_session.json'), null),
+        await this.readJSON<unknown>(join(this.sessionsDir, '_session.json'), null),
         '',
       )
       if (legacy.session_id === sessionId) return legacy
@@ -852,7 +888,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
   }
 
   async snapshotPrecompact(session: SessionState, trigger: string): Promise<void> {
-    await this.writeJSON(join(this.dir, 'hooks/_precompact-snapshot.json'), {
+    await this.writeJSON(join(this.sessionsDir, '_precompact-snapshot.json'), {
       at: new Date().toISOString(),
       trigger,
       session,
@@ -873,7 +909,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
     // Per-session state files are machine-local runtime data: garbage-collect
     // ones that have not been touched for a week.
     try {
-      const sessionsDir = join(this.dir, 'hooks/sessions')
+      const sessionsDir = this.flatSessions ? this.sessionsDir : join(this.sessionsDir, 'sessions')
       const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
       for (const entry of await readdir(sessionsDir, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.json')) continue

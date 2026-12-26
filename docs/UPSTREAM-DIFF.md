@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | npm 包名 | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
 | `cordis.patch.yml` 行 `name` | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
-| `engines.dsh` | `>=0.1.0-rc.6 <0.3.0` | `^0.4.0-alpha.1` |
+| `engines.dsh` | `>=0.1.0-rc.6 <0.3.0` | `^0.4.0-alpha.2` |
 | 会话摘要触发事件 | `agent/session-start` | `agent/created`，保留 `agent/session-start` 兼容路径 |
 | 配置界面 | profile 的 `cordis.patch.yml` 与 `.dshwolf/config.json` | 以上 + DSH 插件设置页（配置字段 `.volatile()`，保存即生效） |
 | 同时安装 | 若干旧版 profile 仍带重复 `insert` 行 | 与上游互斥：同 row id `openwolf`、同 10 个 `wolf_*` 工具、同 CLI；插件启动检测同名工具并拒绝加载。`dshwolf harness status` 报冲突与重复 insert，`harness clean --write` 清理本包旧 insert |

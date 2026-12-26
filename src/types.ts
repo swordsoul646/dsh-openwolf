@@ -72,6 +72,14 @@ export interface DirEntry {
   bytes: number
 }
 
+/** A nested scope boundary: the directory containing a scope marker. */
+export interface ScopeBoundary {
+  /** Workspace-relative POSIX path of the boundary directory (never the root). */
+  path: string
+  /** Marker directory name that identified the boundary (e.g. `.dshwolf`). */
+  marker: string
+}
+
 /** The compact map produced by {@link scanCodebase}. */
 export interface CodeMap {
   /** Absolute workspace root that was scanned. */
@@ -96,6 +104,14 @@ export interface CodeMap {
   truncated: boolean
   /** Scan wall time in ms. */
   elapsedMs: number
+  /**
+   * Nested scope boundaries confirmed by this scan. Their subtrees are excluded
+   * from the parent map; the root's own marker is content-ignored, never a
+   * boundary.
+   */
+  scopes?: ScopeBoundary[]
+  /** Directories whose contents could not be read during the scan. */
+  unreadableDirs?: string[]
 }
 
 /** On-demand digest for one file, produced by {@link summarizeFile}. */
@@ -138,4 +154,9 @@ export interface ScanOptions {
   useGitignore: boolean
   /** Sort files by `path` (ascending) or `size` (descending). */
   sortBy: 'path' | 'size'
+  /**
+   * Directory names whose presence marks a nested scope boundary. The plugin
+   * fixes the brain directory name to `.dshwolf`, so that is the only marker.
+   */
+  scopeMarkers?: string[]
 }

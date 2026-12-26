@@ -5,6 +5,62 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.13.0] — 2026-12-26
+
+### Added
+
+- **Folder scope boundaries.** Any nested directory containing a `.dshwolf`
+  (or a configured single-segment `brainDir`) marker is a scope boundary: the
+  parent scan prunes the whole subtree, records it in `CodeMap.scopes` /
+  `scopes.json`, and `wolf_map` lists the excluded nested scopes instead of
+  letting them silently disappear. Partial-scan merges drop stale parent
+  entries under confirmed boundaries, keep entries skipped only by the file
+  cap, and retain old boundary records under unreadable directories while
+  every full scan re-confirms boundaries from the filesystem. The watcher now
+  notices marker add/unlink even when hidden paths are excluded, refreshes the
+  parent map, and ignores events inside known nested scopes. Read/write
+  tracking and single-file reindexing skip cross-scope paths.
+- **Workspace-level total memory for multi-folder workspaces.** With
+  `workspaceMemory: auto` (2+ directory resources in the DSH workspace
+  environment) or `always`, cross-scope state lives under
+  `$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/` (`STATUS.md`,
+  `cerebrum.md`, `memory.md`, `buglog.json`, `scopes.json`, `workspace.json`),
+  session runtime state under `$DSH_HOME/state/dsh-openwolf/workspaces/<id>/sessions/`,
+  and rebuildable caches under `$DSH_HOME/cache/dsh-openwolf/workspaces/<id>/`.
+  Session startup injects the workspace summary plus the current scope digest;
+  `wolf_status` / `wolf_learn` / `wolf_bug` accept `target: 'workspace'`.
+  Single-folder workspaces keep only their folder `.dshwolf/`.
+- **Workspace-id scoping and settings UI.** New `workspaceIds` config lists
+  DSH workspace ids for `workspaceMode: only|except` (preferred over the
+  legacy path list when the session resolves to a workspace; path fallback
+  otherwise), and the settings page offers workspace-id checkboxes plus the
+  total-memory location and workspace folders.
+- **DSH home paths.** The project registry moved to
+  `$DSH_HOME/data/dsh-openwolf/registry.json` with one-time migration from
+  `~/.dsh-wolf-registry.json`; `dshwolf harness status|clean` resolves profiles
+  from the same DSH home.
+
+### Changed
+
+- **DSH support floor raised to 0.4.0-alpha.2.** `engines.dsh` is now
+  `^0.4.0-alpha.2`. Multi-folder workspace total memory depends on the
+  multi-directory `workspaceRegistry` environment resource API introduced in
+  alpha.2; 0.4.0-alpha.1 and older hosts are no longer supported.
+- **Brain directory fixed to `.dshwolf`.** The `brainDir` setting is removed;
+  scope boundaries and the brain always use `.dshwolf` (an old profile value
+  for `brainDir` is ignored).
+- **`.dshwolf/.gitignore` is generated only once.** It is created only when
+  the brain directory is first initialized; a user-edited or deliberately
+  removed `.gitignore` is never rewritten, so a team can commit/share the
+  brain without the ignore file being restored.
+- **Scanner.** `walkFiles` / `scanCodebase` share one boundary-aware
+  traversal (`walkWorkspace`) and `ScanOptions.scopeMarkers` configures marker
+  names; `mergePartialMap` accepts confirmed excluded prefixes.
+- **Brain.** `WolfBrain` accepts an absolute brain directory and an optional
+  workspace session-state directory; anatomy/scan state records nested scopes.
+- **`/wolf-cli` and general workspace switches** follow `workspaceIds` as well
+  as the legacy `workspaces` path list.
+
 ## [0.12.3] — 2026-12-26
 
 ### Added

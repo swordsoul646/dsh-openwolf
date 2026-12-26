@@ -30,9 +30,10 @@ import Schema from '@deepseek-ai/schemastery'
 import { watch, type FSWatcher } from 'chokidar'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
 import {
   scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
-  DEFAULT_IGNORE_PATTERNS,
+  DEFAULT_IGNORE_PATTERNS, DEFAULT_SCOPE_MARKERS,
 } from './scanner.ts'
 import { renderMap } from './render.ts'
 import {
@@ -40,15 +41,21 @@ import {
   DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SYMBOL_THRESHOLD_TOKENS,
 } from './brain.ts'
 import {
-  buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, extractTopRules, type TokenEstimator,
+  buildSessionDigestWithWarning, currentGitHead, anatomyStaleReason, extractTopRules, extractSection,
+  type TokenEstimator,
 } from './digest.ts'
 import { applyImportGraph } from './query.ts'
 import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
 import { registerWolfCliCommand, type WolfCliCommandsService } from './cli-command.ts'
-import type { CodeMap, FileEntry, ScanOptions, SymbolBackend } from './types.ts'
+import type { CodeMap, FileEntry, ScanOptions, ScopeBoundary, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
+import {
+  ensureScopesDoc, recordFolderScopes, readScopesDoc, resolveWorkspaceInfo, workspaceMemoryEnabled,
+  workspaceMemoryPaths, writeWorkspaceDoc,
+  type WorkspaceMemoryInfo, type WorkspaceMemoryMode, type WorkspaceRegistryLike,
+} from './workspace-memory.ts'
 
 /** Plugin display name used in diagnostics. */
 export const name = 'dsh-openwolf'
@@ -92,8 +99,6 @@ export interface Config {
   sortBy: 'path' | 'size'
   /** Enable the `.dshwolf/` brain (session digests, memory, buglog, ledger). */
   brainEnabled: boolean
-  /** Brain directory name under the workspace root. */
-  brainDir: string
   /** Cap on the injected session digest (tokens). */
   sessionDigestBudgetTokens: number
   /** Anatomy scan freshness window (hours) before a staleness warning. */
@@ -130,6 +135,14 @@ export interface Config {
   workspaceMode: WorkspaceMode
   /** Workspace root paths for `only` / `except` (`~` and surrounding quotes accepted). */
   workspaces: string[]
+  /** DSH workspace ids for `only` / `except` (preferred when the session resolves to one). */
+  workspaceIds: string[]
+  /**
+   * Workspace-level total memory for multi-folder workspaces: `auto` creates it
+   * when an environment has ≥2 folder resources, `always` forces it, `never`
+   * disables it.
+   */
+  workspaceMemory: WorkspaceMemoryMode
 }
 
 /**
@@ -153,7 +166,6 @@ export const Config: Schema<any, any> = Schema.object({
   debounceMs: Schema.number().min(0).max(60000).default(1000).volatile(),
   sortBy: Schema.union(['path', 'size']).default('path').volatile(),
   brainEnabled: Schema.boolean().default(true).volatile(),
-  brainDir: Schema.string().default(DEFAULT_BRAIN_DIR).volatile(),
   sessionDigestBudgetTokens: Schema.number().min(128).max(1 << 15).default(DEFAULT_SESSION_DIGEST_BUDGET_TOKENS).volatile(),
   rescanIntervalHours: Schema.number().min(0.1).max(24 * 30).default(DEFAULT_RESCAN_INTERVAL_HOURS).volatile(),
   symbolThresholdTokens: Schema.number().min(100).max(1 << 20).default(DEFAULT_SYMBOL_THRESHOLD_TOKENS).volatile(),
@@ -172,6 +184,8 @@ export const Config: Schema<any, any> = Schema.object({
   enabled: Schema.boolean().default(true).description('Enable dsh-openwolf (master switch).').volatile(),
   workspaceMode: Schema.union(['all', 'only', 'except']).default('all').description('Workspace scope: all workspaces, only the listed ones, or all except the listed ones.').volatile(),
   workspaces: Schema.array(String).default([]).description('Workspace root paths used by workspaceMode (one path per entry; ~ is expanded).').volatile(),
+  workspaceIds: Schema.array(String).default([]).description('DSH workspace ids used by workspaceMode (preferred over workspace paths when the session resolves to a workspace).').volatile(),
+  workspaceMemory: Schema.union(['auto', 'always', 'never']).default('auto').description('Workspace-level total memory: auto (created when the workspace environment has two or more folders), always, or never.').volatile(),
 })
 
 /** A volatile config field as the loader hands it to `apply`. */
@@ -206,9 +220,10 @@ function scanOptionsOf(config: Config): ScanOptions {
     hidden: config.hidden,
     // The instruction file and the brain dir are infrastructure — both stay
     // out of the map.
-    extraIgnore: [...config.ignore, 'AGENTS.md', config.brainDir],
+    extraIgnore: [...config.ignore, 'AGENTS.md', DEFAULT_BRAIN_DIR],
     useGitignore: config.useGitignore,
     sortBy: config.sortBy,
+    scopeMarkers: [...DEFAULT_SCOPE_MARKERS],
   }
 }
 
@@ -305,6 +320,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const config = liveConfig(rawConfig)
   const cache = new Map<string, CacheEntry>()
   const brains = new Map<string, WolfBrain>()
+  const workspaceBrains = new Map<string, WolfBrain>()
+  const rootWorkspace = new Map<string, WorkspaceMemoryInfo>()
   const timers = new Set<NodeJS.Timeout>()
   const toolCallCounts = new Map<string, number>()
   const selfReadWarned = new Map<string, Set<string>>()
@@ -321,28 +338,99 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     enabled: config.enabled,
     mode: config.workspaceMode,
     workspaces: config.workspaces,
+    workspaceIds: config.workspaceIds,
   })
 
   /** Whether dsh-openwolf operates in this workspace. */
-  const workspaceEnabled = (root: string): boolean => isWorkspaceEnabled(root, workspaceScope())
+  const workspaceEnabled = (root: string, workspaceId?: string): boolean =>
+    isWorkspaceEnabled(root, workspaceScope(), process.platform, homedir(), workspaceId)
 
   /** Throw the tool-level disabled error for an out-of-scope workspace. */
-  const assertWorkspaceEnabled = (root: string): void => {
-    if (!workspaceEnabled(root)) {
-      throw new Error(`dsh-openwolf is disabled for workspace "${root}". Enable it in Settings → Plugins → OpenWolf (enabled / workspaceMode / workspaces).`)
+  const assertWorkspaceEnabled = (root: string, workspaceId?: string): void => {
+    if (!workspaceEnabled(root, workspaceId)) {
+      throw new Error(`dsh-openwolf is disabled for workspace "${root}". Enable it in Settings → Plugins → OpenWolf (enabled / workspaceMode / workspaces / workspaceIds).`)
     }
   }
 
-  /** The brain for a workspace root (lazy-created). */
-  const brainOf = async (root: string): Promise<WolfBrain | null> => {
-    if (!config.brainEnabled) return null
-    if (!workspaceEnabled(root)) return null
-    let brain = brains.get(root)
+  /** Optional DSH workspace registry (`ctx.workspaceRegistry`). */
+  const registryOf = (): WorkspaceRegistryLike | undefined =>
+    ctx.get('workspaceRegistry') as WorkspaceRegistryLike | undefined
+
+  /** Resolve the DSH workspace context for a root/session (path fallback). */
+  const workspaceInfoOf = async (root: string, sessionId = ''): Promise<WorkspaceMemoryInfo | undefined> => {
+    let info: WorkspaceMemoryInfo | undefined
+    try {
+      info = await resolveWorkspaceInfo(registryOf(), sessionId, root)
+    } catch {
+      info = undefined
+    }
+    if (info !== undefined && root !== '') rootWorkspace.set(root, info)
+    return info
+  }
+
+  /** The workspace-level total brain, when multi-folder memory is active. */
+  const totalBrainOf = async (info: WorkspaceMemoryInfo | undefined): Promise<WolfBrain | null> => {
+    if (info === undefined || !config.brainEnabled) return null
+    if (!workspaceMemoryEnabled(config.workspaceMemory, info)) return null
+    const scopeRoot = info.mainDirectory || info.folders[0] || ''
+    if (!workspaceEnabled(scopeRoot, info.id)) return null
+    let brain = workspaceBrains.get(info.id)
     if (brain === undefined) {
-      brain = new WolfBrain(root, config.brainDir)
+      const paths = workspaceMemoryPaths(info.id)
+      brain = new WolfBrain(scopeRoot, paths.dataDir)
+      await brain.ensure()
+      await writeWorkspaceDoc(paths.dataDir, info)
+      await ensureScopesDoc(paths.dataDir)
+      workspaceBrains.set(info.id, brain)
+    }
+    return brain
+  }
+
+  /** Read-only workspace-level STATUS/cerebrum/memory summary for injection. */
+  const buildWorkspaceDigest = async (brain: WolfBrain, info: WorkspaceMemoryInfo, currentRoot: string): Promise<string> => {
+    const nextPhase = extractSection(await brain.readStatus(), /^## 🚀 Next phase/).trim()
+    const rules = extractTopRules(await brain.readCerebrum(), 3)
+    const buglog = await brain.readBuglog()
+    let scopesText = ''
+    try {
+      const scopesDoc = await readScopesDoc(workspaceMemoryPaths(info.id).dataDir)
+      if (scopesDoc.scopes.length > 0) {
+        scopesText = scopesDoc.scopes
+          .map((scope) => `${scope.path} (${scope.marker})${scope.folder !== undefined ? ` in ${scope.folder}` : ''}`)
+          .join(', ')
+      }
+    } catch {
+      // scopes index is optional
+    }
+    const lines = [
+      '## Workspace memory (multi-folder)',
+      `Workspace: ${info.title} (${info.id})`,
+      `Folders: ${info.folders.join(', ')}`,
+      `Current folder: ${currentRoot}`,
+    ]
+    if (scopesText !== '') lines.push(`Nested scopes: ${scopesText}`)
+    if (nextPhase !== '') lines.push(nextPhase.slice(0, 800))
+    if (rules.length > 0) lines.push(`Do-Not-Repeat: ${rules.join(' | ').slice(0, 800)}`)
+    if (buglog.bugs.length > 0) {
+      lines.push(`Recent bugs: ${buglog.bugs.slice(-3).map((bug) => `${bug.error_message} → ${bug.fix}`).join(' | ').slice(0, 800)}`)
+    }
+    return lines.join('\n')
+  }
+
+  /** The brain for a workspace root (lazy-created). */
+  const brainOf = async (root: string, workspace?: WorkspaceMemoryInfo): Promise<WolfBrain | null> => {
+    if (!config.brainEnabled) return null
+    if (!workspaceEnabled(root, workspace?.id)) return null
+    const sessionsDir = workspaceMemoryEnabled(config.workspaceMemory, workspace)
+      ? workspaceMemoryPaths(workspace!.id).sessionsDir
+      : undefined
+    const key = sessionsDir === undefined ? root : `${root}\u0000${sessionsDir}`
+    let brain = brains.get(key)
+    if (brain === undefined) {
+      brain = new WolfBrain(root, DEFAULT_BRAIN_DIR, sessionsDir === undefined ? {} : { sessionsDir })
       await brain.ensure()
       await brain.cleanTmpFiles()
-      brains.set(root, brain)
+      brains.set(key, brain)
     }
     return brain
   }
@@ -350,13 +438,16 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   /** Refresh the cached map for a root and pin the scan state. */
   const refresh = async (root: string): Promise<CodeMap> => {
     const scanned = await scanCodebase(root, optsOf())
-    const brain = await brainOf(root)
+    const workspace = rootWorkspace.get(root) ?? await workspaceInfoOf(root)
+    const brain = await brainOf(root, workspace)
     const partial = scanned.truncated || scanned.skippedFiles > 0
     let map = scanned
     if (partial && brain !== null) {
       const existing = await brain.readAnatomyIndex()
       if (existing !== null && existing.files.length > 0) {
-        map = mergePartialMap(scanned, existing)
+        // Confirmed nested scope boundaries are active exclusions, not files
+        // merely skipped by the file cap; clean stale parent entries under them.
+        map = mergePartialMap(scanned, existing, (scanned.scopes ?? []).map((scope) => scope.path))
       }
     }
     const prev = cache.get(root)
@@ -368,11 +459,28 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         total_files: map.totalFiles,
         total_lines: map.totalLines,
         ...(partial ? { partial: true } : {}),
+        scopes: map.scopes ?? [],
       })
       // Keep the human-readable index view in sync (additive absorb on edits).
       await brain.syncAnatomy(map)
       // Persist the durable per-file index for incremental restarts (B1).
       await brain.writeAnatomyIndex(map)
+    }
+    // Keep the workspace-level scope index and folder snapshot in sync when a
+    // multi-folder workspace total memory exists.
+    try {
+      const info = workspace ?? await workspaceInfoOf(root)
+      const total = await totalBrainOf(info)
+      if (info !== undefined && total !== null) {
+        const paths = workspaceMemoryPaths(info.id)
+        await recordFolderScopes(
+          paths.dataDir, root, map.scopes ?? [], map.unreadableDirs ?? [],
+          new Date(map.scannedAt).toISOString(), map.version,
+        )
+        await writeWorkspaceDoc(paths.dataDir, info)
+      }
+    } catch {
+      // workspace-level bookkeeping must not break a folder refresh
     }
     return map
   }
@@ -406,8 +514,49 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     return entry.map.files.find((f) => f.path === relPath) ?? null
   }
 
+  /**
+   * Nearest enclosing nested scope root for a workspace-relative path, or null
+   * when the path belongs to the current (root) scope. Uses the cached boundary
+   * list first, then confirms real marker directories on disk so a stale cache
+   * cannot leak cross-scope writes into the parent map.
+   */
+  const scopeRootOfPath = async (root: string, relPath: string): Promise<string | null> => {
+    const normalized = relPath.replace(/\\/g, '/')
+    const scopes: ScopeBoundary[] = cache.get(root)?.map.scopes ?? []
+    const cached = scopes.find(
+      (scope) => normalized === scope.path || normalized.startsWith(`${scope.path}/`),
+    )
+    if (cached !== undefined) return cached.path
+    const segments = normalized.split('/')
+    if (segments.length < 2) return null
+    const markers = new Set(DEFAULT_SCOPE_MARKERS)
+    const base = root.replace(/[\\/]+$/, '')
+    let found: string | null = null
+    let dir = ''
+    for (let i = 0; i < segments.length - 1; i++) {
+      dir = dir === '' ? segments[i]! : `${dir}/${segments[i]!}`
+      for (const marker of markers) {
+        try {
+          if ((await stat(`${base}/${dir}/${marker}`)).isDirectory()) {
+            found = dir
+            break
+          }
+        } catch {
+          // no marker directory here
+        }
+      }
+    }
+    return found
+  }
+
+  /** True when a workspace-relative path lies inside a nested scope boundary. */
+  const isNestedScopePath = async (root: string, relPath: string): Promise<boolean> =>
+    (await scopeRootOfPath(root, relPath)) !== null
+
   /** Re-analyze one file and patch the cached map (write interception). */
   const reanalyzeFile = async (root: string, absPath: string, relPath: string): Promise<void> => {
+    // A nested scope owns its own map; never write its files into the parent.
+    if (await isNestedScopePath(root, relPath)) return
     const entry = cache.get(root)
     if (entry === undefined) return
     try {
@@ -433,8 +582,11 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     for (const [, entry] of cache) void entry.watcher?.close()
     for (const timer of timers) clearTimeout(timer)
     for (const brain of brains.values()) void brain.flushMemory().catch(() => {})
+    for (const brain of workspaceBrains.values()) void brain.flushMemory().catch(() => {})
     cache.clear()
     brains.clear()
+    workspaceBrains.clear()
+    rootWorkspace.clear()
     timers.clear()
   })
 
@@ -469,7 +621,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       scheduleAutoRescan()
       if (!config.enabled) return
       for (const root of [...cache.keys()]) {
-        if (!workspaceEnabled(root)) continue
+        if (!workspaceEnabled(root, rootWorkspace.get(root)?.id)) continue
         void refresh(root).catch((err: unknown) => {
           console.warn(`[dsh-openwolf] auto-rescan failed for ${root}: ${err instanceof Error ? err.message : String(err)}`)
         })
@@ -486,14 +638,23 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   // latter. Digest each agent once, whichever event arrives first.
   const digestedAgents = new WeakSet<object>()
   const injectSessionDigest = async (agent: Agent, source: SessionStartSource): Promise<void> => {
-    if (!config.digestEnabled) return
     if (digestedAgents.has(agent)) return
     digestedAgents.add(agent)
     const root = agent.session?.header?.cwd ?? process.cwd()
-    if (!workspaceEnabled(root)) return
-    const brain = await brainOf(root)
-    if (brain === null) return
     const sessionId = String(agent.id ?? (agent.session as { id?: unknown } | undefined)?.id ?? '')
+    const workspace = await workspaceInfoOf(root, sessionId)
+    if (!workspaceEnabled(root, workspace?.id)) return
+    // A multi-folder workspace gets its total-memory skeleton when its first
+    // session starts, even when digest injection is disabled.
+    let totalBrain: WolfBrain | null = null
+    try {
+      totalBrain = await totalBrainOf(workspace)
+    } catch {
+      totalBrain = null
+    }
+    if (!config.digestEnabled) return
+    const brain = await brainOf(root, workspace)
+    if (brain === null) return
     toolCallCounts.delete(sessionId)
     selfReadWarned.delete(sessionId)
     try {
@@ -512,6 +673,19 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       // message) has no history yet, so it still needs the digest. Skip only
       // when the Session has actually made a model request.
       if (source === 'resume' && sessionHasHistory(agent.session)) return
+      // Multi-folder workspaces inject the workspace total memory summary
+      // before the current scope's local digest; other scopes stay out.
+      if (totalBrain !== null && workspace !== undefined) {
+        try {
+          const workspaceText = await buildWorkspaceDigest(totalBrain, workspace, root)
+          if (workspaceText !== '') {
+            agent.inject(wolfMessage(workspaceText, agent.session))
+            await recordInjection(totalBrain, sessionId, 'workspace_digest', workspaceText)
+          }
+        } catch {
+          // workspace digest is best-effort
+        }
+      }
       const budget = await brain.digestBudget(agent.options?.model ?? undefined, config.sessionDigestBudgetTokens)
       // Prefer the harness token meter's fixed-density heuristic for digest
       // budgeting when available; the char-ratio default applies otherwise.
@@ -599,8 +773,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         return agents?.get?.((session as { id?: unknown }).id)?.session?.header?.cwd
       })()
     if (root === undefined) return
-    if (!workspaceEnabled(root)) return
-    const brain = await brainOf(root)
+    const workspace = await workspaceInfoOf(root, sessionId)
+    if (!workspaceEnabled(root, workspace?.id)) return
+    const brain = await brainOf(root, workspace)
     if (brain === null) return
     if (type === 'compaction/start') {
       if (!config.compactionSurvival) return
@@ -731,7 +906,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   // ── duplicate-read denial before the read runs (deny mode) ────────────
   ctx.on('tools/pre-execute', async (exec, next) => {
     const root = resolveWorkspace(exec)
-    if (!workspaceEnabled(root)) return next()
+    const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+    if (!workspaceEnabled(root, workspace?.id)) return next()
     if (!config.interceptReads || config.duplicateReadMode !== 'deny' || exec.name !== 'read' || exec.agent === undefined) {
       return next()
     }
@@ -741,8 +917,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       if (typeof filePath !== 'string' || filePath === '' || isRangedRead(args)) return next()
       const path = await trackablePath(root, filePath)
       if (path === null || isSensitiveFile(path)) return next()
-      if (path.startsWith(`${config.brainDir}/`)) return next()
-      const brain = await brainOf(root)
+      if (await isNestedScopePath(root, path)) return next()
+      if (path.startsWith(`${DEFAULT_BRAIN_DIR}/`)) return next()
+      const brain = await brainOf(root, workspace)
       if (brain === null) return next()
       const sessionId = agentSessionId(exec.agent)
       const prev = (await brain.readSession(sessionId)).files_read[path]
@@ -766,19 +943,23 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     try {
       if (exec.agent === undefined) return decision
       const root = resolveWorkspace(exec)
-      if (!workspaceEnabled(root)) return decision
+      const sessionId = agentSessionId(exec.agent)
+      const workspace = await workspaceInfoOf(root, sessionId)
+      if (!workspaceEnabled(root, workspace?.id)) return decision
       const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
       const filePath = args.file_path
       if (typeof filePath !== 'string' || filePath === '') return decision
       const path = await trackablePath(root, filePath)
       if (path === null || isSensitiveFile(path)) return decision
-      if (path.startsWith(`${config.brainDir}/`)) {
+      // Nested scopes are boundaries: parent-scope read/write tracking,
+      // hints and single-file reindexing stay inside the parent scope.
+      if (await isNestedScopePath(root, path)) return decision
+      if (path.startsWith(`${DEFAULT_BRAIN_DIR}/`)) {
         // Self-read governance: reading the brain's own state in full is
         // expensive; nudge once per session toward the cheap tools.
         if (config.interceptReads && exec.name === 'read' && result.isError !== true && !isRangedRead(args)) {
-          const target = path.slice(config.brainDir.length + 1)
+          const target = path.slice(DEFAULT_BRAIN_DIR.length + 1)
           if (target === 'anatomy.md' || target === 'cerebrum.md') {
-            const sessionId = agentSessionId(exec.agent)
             let warned = selfReadWarned.get(sessionId)
             if (warned === undefined) {
               warned = new Set()
@@ -791,7 +972,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
                 const tokens = Math.max(1, Math.ceil(st.size / 4))
                 const hint = `📋 .dshwolf/${target} is the brain's state file (~${tokens} tok). Prefer wolf_map, wolf_file, or a targeted section read instead of reading it whole.`
                 if (decision.kind === 'accept') {
-                  const brainForSelf = await brainOf(root)
+                  const brainForSelf = await brainOf(root, workspace)
                   if (brainForSelf !== null) await recordInjection(brainForSelf, sessionId, 'self_read_governance', hint)
                   return {
                     ...decision,
@@ -811,9 +992,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         // A denied pre-execute arrives here as an error result (or a block);
         // never record a read that did not deliver content.
         if (result.isError === true) return decision
-        const brain = await brainOf(root)
+        const brain = await brainOf(root, workspace)
         if (brain === null) return decision
-        const sessionId = agentSessionId(exec.agent)
         const ranged = isRangedRead(args)
         const mtimeMs = await readMtimeMs(root, path)
         let entry = fileEntryOf(root, path)
@@ -889,7 +1069,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       }
 
       if (config.interceptWrites && (exec.name === 'write' || exec.name === 'edit')) {
-        const brain = await brainOf(root)
+        const brain = await brainOf(root, workspace)
         if (brain === null) return decision
         await brain.updateSession(agentSessionId(exec.agent), (session) => {
           session.files_written.push({ file: path, at: new Date().toISOString() })
@@ -913,8 +1093,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     if (config.reinjectionInterval <= 0 || exec.agent === undefined) return decision
     if (decision.kind !== 'accept') return decision
     const root = resolveWorkspace(exec)
-    if (!workspaceEnabled(root)) return decision
     const sessionId = agentSessionId(exec.agent)
+    const workspace = await workspaceInfoOf(root, sessionId)
+    if (!workspaceEnabled(root, workspace?.id)) return decision
     if (sessionId === '') return decision
     const count = (toolCallCounts.get(sessionId) ?? 0) + 1
     if (count < config.reinjectionInterval) {
@@ -923,7 +1104,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     }
     toolCallCounts.set(sessionId, 0)
     try {
-      const brain = await brainOf(root)
+      const brain = await brainOf(root, workspace)
       if (brain === null) return decision
       const rules = extractTopRules(await brain.readCerebrum(), 3)
       if (rules.length === 0) return decision
@@ -945,7 +1126,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     if (exec.name !== 'bash' && exec.name !== 'winbash') return decision
     if (result.isError === true || config.bashOutputMode === 'off') return decision
     const root = resolveWorkspace(exec)
-    if (!workspaceEnabled(root)) return decision
+    const sessionId = agentSessionId(exec.agent)
+    const workspace = await workspaceInfoOf(root, sessionId)
+    if (!workspaceEnabled(root, workspace?.id)) return decision
     const args = (exec.arguments ?? {}) as { command?: unknown }
     if (typeof args.command !== 'string' || args.command.trim() === '') return decision
     const content = decision.content ?? result.content
@@ -962,7 +1145,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       thresholdTokens: config.bashOutputThresholdTokens,
       minSavingsRatio: config.bashOutputMinSavingsRatio,
       families: config.bashOutputFamilies as Partial<Record<BashCommandFamily, 'off' | 'suggest' | 'on'>>,
-      brainDir: config.brainDir,
+      brainDir: DEFAULT_BRAIN_DIR,
     })
     if (governed.changed) {
       const replaced = content.map((block) =>
@@ -975,8 +1158,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       }
     }
     if (governed.text !== original) {
-      const brain = await brainOf(root)
-      if (brain !== null) await recordInjection(brain, agentSessionId(exec.agent), 'bash_output_governor', governed.text)
+      const brain = await brainOf(root, workspace)
+      if (brain !== null) await recordInjection(brain, sessionId, 'bash_output_governor', governed.text)
       return {
         ...decision,
         additionalContexts: [...(decision.additionalContexts ?? []), wolfMessage(governed.text, exec.agent?.session)],
@@ -987,9 +1170,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
 
   // ── watcher ──────────────────────────────────────────────────────────
   const ensureWatcher = (root: string): void => {
-    if (!config.watch || !workspaceEnabled(root)) return
+    if (!config.watch || !workspaceEnabled(root, rootWorkspace.get(root)?.id)) return
     const existing = cache.get(root)
     if (existing?.watcher !== null && existing?.watcher !== undefined) return
+    const markers = new Set(DEFAULT_SCOPE_MARKERS)
     const watcher = watch(root, {
       ignoreInitial: true,
       ignored: (path: string) => {
@@ -997,10 +1181,21 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         // comparing a path equal to or shorter than the root can crash
         // libuv (chokidar 4 known issue). Any path not strictly inside
         // root is not our concern.
-        if (path.length <= root.length) return true
-        const rel = path.slice(root.length).replace(/^[\\/]+/, '').replace(/\\/g, '/')
-        if (rel === '') return true
-        if (!config.hidden && rel.split('/').some((seg) => seg.startsWith('.'))) return true
+        const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
+        const normalized = path.replace(/\\/g, '/')
+        // Keep the watched root itself visible: chokidar v4 treats an ignored
+        // root path as the whole tree being ignored (no events at all).
+        if (normalized === base || normalized === `${base}/`) return false
+        const rel = rootRelativePath(root, path)
+        if (rel === null) return true
+        const segments = rel.split('/')
+        const markerIndex = segments.findIndex((seg) => markers.has(seg))
+        // The root's own brain dir is not a boundary. A nested marker directory
+        // is watched only so its add/unlink can refresh the parent map; its
+        // contents never matter to the parent scope.
+        if (markerIndex === 0) return true
+        if (markerIndex !== -1) return markerIndex < segments.length - 1
+        if (!config.hidden && segments.some((seg) => seg.startsWith('.'))) return true
         return optsOf().extraIgnore.some((p) => matchLite(p, rel))
       },
       awaitWriteFinish: { stabilityThreshold: Math.max(200, config.debounceMs / 2), pollInterval: 100 },
@@ -1011,18 +1206,37 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       pending = setTimeout(() => {
         if (pending !== null) timers.delete(pending)
         pending = null
-        if (!workspaceEnabled(root)) return
+        if (!workspaceEnabled(root, rootWorkspace.get(root)?.id)) return
         void refresh(root).catch((err: unknown) => {
           console.warn(`[dsh-openwolf] refresh failed for ${root}: ${err instanceof Error ? err.message : String(err)}`)
         })
       }, config.debounceMs)
       timers.add(pending)
     }
-    watcher.on('change', schedule)
-    watcher.on('add', schedule)
-    watcher.on('unlink', schedule)
-    watcher.on('addDir', schedule)
-    watcher.on('unlinkDir', schedule)
+    // Changes inside a known nested scope must not refresh the parent map.
+    // Marker directory add/unlink (and the scope directory disappearing) do
+    // change the parent's boundaries, so those stay relevant.
+    const eventRelevant = (rel: string): boolean => {
+      const segments = rel.split('/')
+      const last = segments[segments.length - 1] ?? ''
+      if (markers.has(last) && segments.length > 1) return true
+      const scopes = cache.get(root)?.map.scopes ?? []
+      for (const scope of scopes) {
+        if (rel === scope.path) return true
+        if (rel.startsWith(`${scope.path}/`)) return false
+      }
+      return true
+    }
+    const onFsEvent = (path: string): void => {
+      const rel = rootRelativePath(root, path)
+      if (rel === null || !eventRelevant(rel)) return
+      schedule()
+    }
+    watcher.on('change', onFsEvent)
+    watcher.on('add', onFsEvent)
+    watcher.on('unlink', onFsEvent)
+    watcher.on('addDir', onFsEvent)
+    watcher.on('unlinkDir', onFsEvent)
     const prev = cache.get(root)
     if (prev !== undefined) {
       cache.set(root, { ...prev, watcher })
@@ -1062,9 +1276,12 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      ensureWatcher(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
       const map = await getMap(root, args.refresh === true)
+      // Start watching after the map cache entry exists (ensureWatcher stores
+      // the watcher on that entry; a cold call would otherwise leak it).
+      ensureWatcher(root)
       const cap = typeof args.maxBytes === 'number' ? Math.max(512, Math.floor(args.maxBytes)) : config.maxMapBytes
       const { text, truncated } = renderMap(map, cap)
       return {
@@ -1128,7 +1345,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
       const previewBytes = typeof args.previewBytes === 'number' ? Math.max(256, Math.floor(args.previewBytes)) : undefined
       const digest = await summarizeFile(root, args.path, optsOf(), previewBytes)
       return {
@@ -1172,9 +1390,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      ensureWatcher(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
       const map = await refresh(root)
+      ensureWatcher(root)
       return {
         root,
         totalFiles: map.totalFiles,
@@ -1218,11 +1437,12 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
       const entry = cache.get(root)
       // Read-only brain access: cold-start verification must not create or
       // rewrite brain files just to check the durable index.
-      const brain = new WolfBrain(root, config.brainDir)
+      const brain = new WolfBrain(root, DEFAULT_BRAIN_DIR)
       let files: FileEntry[]
       if (entry !== undefined) {
         files = entry.map.files
@@ -1292,12 +1512,13 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const brain = await brainOf(root, workspace)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       return {
         root,
-        brainDir: config.brainDir,
+        brainDir: DEFAULT_BRAIN_DIR,
         config: JSON.stringify(await brain.readConfig(), null, 2),
       }
     },
@@ -1311,6 +1532,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       body: {
         type: 'string',
         description: 'Optional full replacement content for STATUS.md.',
+      },
+      target: {
+        type: 'string',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
       },
     },
     output: {
@@ -1331,18 +1556,24 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
-      if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const target = args.target === 'workspace' ? 'workspace' : 'scope'
+      const brain = target === 'workspace' ? await totalBrainOf(workspace) : await brainOf(root, workspace)
+      if (brain === null) {
+        throw new Error(target === 'workspace'
+          ? 'workspace total memory is not active for this workspace (workspaceMemory=never, single-folder workspace, or no workspace registry)'
+          : 'brain is disabled (brainEnabled=false)')
+      }
       if (typeof args.body === 'string') {
         await brain.writeStatus(args.body)
         const warning = await stateBudgetWarning(brain, exec.agent, 'STATUS.md', args.body)
         return {
-          path: `${root}/${config.brainDir}/STATUS.md`, body: args.body, changed: true,
+          path: `${brain.dir}/STATUS.md`, body: args.body, changed: true,
           ...(warning !== undefined ? { warning } : {}),
         }
       }
-      return { path: `${root}/${config.brainDir}/STATUS.md`, body: await brain.readStatus(), changed: false }
+      return { path: `${brain.dir}/STATUS.md`, body: await brain.readStatus(), changed: false }
     },
   }))
 
@@ -1359,6 +1590,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         type: 'string',
         required: true,
         description: 'The learned fact, one line.',
+      },
+      target: {
+        type: 'string',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
       },
     },
     output: {
@@ -1378,9 +1613,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
-      if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const target = args.target === 'workspace' ? 'workspace' : 'scope'
+      const brain = target === 'workspace' ? await totalBrainOf(workspace) : await brainOf(root, workspace)
+      if (brain === null) {
+        throw new Error(target === 'workspace'
+          ? 'workspace total memory is not active for this workspace (workspaceMemory=never, single-folder workspace, or no workspace registry)'
+          : 'brain is disabled (brainEnabled=false)')
+      }
       await brain.appendCerebrum(args.section ?? 'Preferences', args.entry)
       const warning = await stateBudgetWarning(brain, exec.agent, 'cerebrum.md', await brain.readCerebrum())
       return {
@@ -1410,6 +1651,10 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       search: {
         type: 'string',
         description: 'Search term for existing bugs (no error given = search mode).',
+      },
+      target: {
+        type: 'string',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
       },
     },
     output: {
@@ -1447,9 +1692,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
-      if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const target = args.target === 'workspace' ? 'workspace' : 'scope'
+      const brain = target === 'workspace' ? await totalBrainOf(workspace) : await brainOf(root, workspace)
+      if (brain === null) {
+        throw new Error(target === 'workspace'
+          ? 'workspace total memory is not active for this workspace (workspaceMemory=never, single-folder workspace, or no workspace registry)'
+          : 'brain is disabled (brainEnabled=false)')
+      }
       if (typeof args.error === 'string' && args.error !== '') {
         const record = await brain.logBug(args.error, args.fix ?? '', args.file)
         return {
@@ -1488,8 +1739,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(_args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const brain = await brainOf(root, workspace)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       const ledger = await brain.readLedger()
       const sessions = ledger.sessions as Array<{ measured_tokens?: number; estimated_tokens?: number; injected_tokens?: number }>
@@ -1568,8 +1820,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
     async execute(args, exec) {
       const root = resolveWorkspace(exec)
-      assertWorkspaceEnabled(root)
-      const brain = await brainOf(root)
+      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
+      assertWorkspaceEnabled(root, workspace?.id)
+      const brain = await brainOf(root, workspace)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       if (typeof args.remove_id === 'string' && args.remove_id !== '') {
         const removed = await brain.removeCronTask(args.remove_id)
@@ -1657,6 +1910,15 @@ function matchLite(pattern: string, rel: string): boolean {
     }
   }
   return new RegExp(re).test(rel)
+}
+
+/** Workspace-relative POSIX path for a watcher path strictly under root. */
+function rootRelativePath(root: string, path: string): string | null {
+  const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
+  const normalized = path.replace(/\\/g, '/')
+  if (normalized.length <= base.length || !normalized.startsWith(`${base}/`)) return null
+  const rel = normalized.slice(base.length + 1)
+  return rel === '' ? null : rel
 }
 
 export { anatomyStaleReason }

@@ -36,6 +36,25 @@ test('isWorkspaceEnabled honors the master switch and all/only/except modes', ()
   assert.equal(isWorkspaceEnabled(root, scope('except', [root])), false)
 })
 
+test('workspaceIds take precedence when the session resolves to a workspace id', () => {
+  const root = '/work/demo'
+  const other = '/other'
+  const scope = {
+    enabled: true,
+    mode: 'only' as const,
+    workspaces: [other],
+    workspaceIds: ['ws-a'],
+  }
+  assert.equal(isWorkspaceEnabled(root, scope, process.platform, '/home/demo', 'ws-a'), true)
+  assert.equal(isWorkspaceEnabled(root, scope, process.platform, '/home/demo', 'ws-b'), false)
+  // No resolved id: fall back to the legacy path list.
+  assert.equal(isWorkspaceEnabled(other, scope), true)
+  assert.equal(isWorkspaceEnabled(root, scope), false)
+  // An empty id list falls back to paths even when the resolve worked.
+  const pathOnly = { enabled: true, mode: 'only' as const, workspaces: [root], workspaceIds: [] }
+  assert.equal(isWorkspaceEnabled(root, pathOnly, process.platform, '/home/demo', 'ws-a'), true)
+})
+
 test('workspace scope config is served through volatile fields', async () => {
   // Verify the .volatile() schema parses overrides into references and the
   // plugin still reads them (harness executes a tool against a scoped workspace).

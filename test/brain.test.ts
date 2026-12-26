@@ -35,6 +35,29 @@ test('ensure creates the .dshwolf/ layout with defaults', async () => {
   assert.equal((config.openwolf.context as unknown as Record<string, unknown>).sessionDigestBudgetTokens, undefined)
 })
 
+test('ensure keeps a user-modified or deliberately removed .gitignore', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openwolf-brain-gitignore-'))
+  try {
+    const local = new WolfBrain(dir, '.dshwolf')
+    await local.ensure()
+    const gitignore = join(dir, '.dshwolf/.gitignore')
+    assert.match(await readFile(gitignore, 'utf8'), /\*/)
+
+    // A team sharing the brain edits .gitignore; ensure must preserve it.
+    await writeFile(gitignore, '# shared brain\n!STATUS.md\n!cerebrum.md\n!memory.md\n!buglog.json\n')
+    await local.ensure()
+    assert.match(await readFile(gitignore, 'utf8'), /# shared brain/)
+
+    // A deliberately removed .gitignore is not re-created once the brain
+    // directory already exists.
+    await rm(gitignore)
+    await local.ensure()
+    await assert.rejects(readFile(gitignore, 'utf8'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('readConfig deep-merges defaults into partial or malformed config files', async () => {
   const cfgPath = join(root, '.dshwolf/config.json')
   await writeFile(cfgPath, JSON.stringify({
