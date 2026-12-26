@@ -1,6 +1,6 @@
 {
     "name": "@frankrwu/dsh-openwolf",
-    "version": "0.13.0",
+    "version": "0.13.1",
     "description": "A DeepSeek Harness plugin (not the upstream OpenWolf CLI): a compact code-map 'second brain' with pre-indexed project maps, per-file digests, session digests, and read/write interception so the agent stops re-reading whole files.",
     "type": "module",
     "main": "lib/index.js",
