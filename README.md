@@ -19,7 +19,17 @@
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20.19-2ea44f" alt="Node.js" /></a>
 </p>
 
+## 适配版本
+
+> **DeepSeek Harness `^0.4.0-alpha.2`**（`engines.dsh`）· **Node.js `>= 20.19.0`**（`engines.node`）· Windows / macOS / Linux
+
+- 已在 DSH `0.4.0-alpha.2` 上验证加载（`wolf_*` 工具与内置技能均正常注册）。
+- **支持门槛从 DSH `0.4.0-alpha.2` 开始。** 工作区级总记忆依赖 alpha.2 才提供的多目录 `workspaceRegistry` 资源 API；0.4.0-alpha.1 及更早宿主（包括 0.3.0-rc.5 与 0.3.x）会被 DSH 按 `engines.dsh` 拒绝加载，本包不维护旧版本兼容分支。
+- 运行时宿主包（`peerDependencies`）：`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`，`@deepseek-ai/schemastery` `>= 3.20.0 < 4`。
+- 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准——插件市场按它们判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际（`SESSION_FORMAT_VERSION`）由它持有：宿主换格式这类破坏必须能在声明层面被发现。
+
 <p align="center">
+  <a href="#适配版本"><b>适配版本</b></a> &nbsp;&middot;&nbsp;
   <a href="#快速开始"><b>快速开始</b></a> &nbsp;&middot;&nbsp;
   <a href="#它会创建什么"><b>它会创建什么</b></a> &nbsp;&middot;&nbsp;
   <a href="#初始化与保持新鲜"><b>初始化</b></a> &nbsp;&middot;&nbsp;
@@ -292,6 +302,9 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 `wolf_report`、`wolf_schedule`）——模型自己能做这一切，CLI 只是给人、脚本和
 cron 用的。
 
+全局项目注册表位于 `$DSH_HOME/data/dsh-openwolf/registry.json`；旧的
+`~/.dsh-wolf-registry.json` 会在首次使用时自动迁移。
+
 **在 DSH 里直接运行 CLI**：profile 装好本插件后，在对话输入框里用斜杠命令
 `/wolf-cli <args>`，参数字符串原样传给 `dshwolf`，并在当前会话的工作区里执行：
 
@@ -307,34 +320,12 @@ cron 用的。
 高亮），不进入模型上下文。参数支持单/双引号分组（反斜杠按字面保留，Windows
 路径可直接写）。`dashboard` / `serve` 这类常驻命令会被拒绝，请在终端里运行。除
 `--help` / `--version` 外，命令遵循插件的工作区开关（`enabled` / `workspaceMode` /
-`workspaces`）。
+`workspaces` / `workspaceIds`）。
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、
 `dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。`wolf` 也可作为
 别名使用。
-
-## 环境要求
-
-- Node.js **>= 20.19.0**（`engines.node`）
-- DeepSeek Harness **^0.4.0-alpha.2**（`engines.dsh`）
-- 运行时用到的宿主包（`peerDependencies`）：
-  `@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、
-  `@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`，
-  `@deepseek-ai/schemastery` `>= 3.20.0 < 4`
-- 任意 DeepSeek Harness profile（`web`、`headless`、…）
-- Windows、macOS 或 Linux
-
-已在 DSH `0.4.0-alpha.2` 上验证加载（`wolf_*` 工具与技能均正常注册）。
-
-> **支持门槛：从 DSH 0.4.0-alpha.2 开始。** 单工作区多文件夹（工作区总记忆）依赖
-> alpha.2 才提供的 `workspaceRegistry` 多目录资源 API，0.4.0-alpha.1 及更早宿主
-> （包括 0.3.0-rc.5 与 0.3.x）不受支持，会按 `engines.dsh` 被 DSH 拒绝加载；本包不
-> 维护旧版本兼容分支。
-
-> 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准 —— 插件市场按它们
-> 判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际
-> （`SESSION_FORMAT_VERSION`）由它持有：宿主换格式这类破坏必须能在声明层面被发现。
 
 ## 配置
 
@@ -348,8 +339,8 @@ cron 用的。
   config:
     enabled: true             # 总开关
     workspaceMode: all        # all | only（仅列出的工作区）| except（排除列出的工作区）
-    workspaces: []            # 工作区根目录列表；一行路径/数组一项，支持 ~ 与带引号粘贴
-    workspaceIds: []          # DSH 工作区 ID 列表（优先于路径列表；同一主目录可有多个工作区）
+    workspaces: []            # 工作区根目录路径（回退用；设置页勾选时会自动写入，支持 ~ 与带引号粘贴）
+    workspaceIds: []          # DSH 工作区 ID 列表（优先于路径列表；设置页勾选时与路径一起写入）
     workspaceMemory: auto     # auto（多文件夹时创建总记忆）| always | never
     maxMapBytes: 16384        # wolf_map 返回地图文本的上限（字节）
     maxFileBytes: 65536       # 超过此大小的文件只列不读
@@ -374,27 +365,55 @@ cron 用的。
     autoRescanMinutes: 0      # 每 N 分钟自动重扫缓存根（0 = 关）
 ```
 
-**按工作区单独生效**：`workspaceMode: only` 只对 `workspaces` 里列出的工作区生效；
-`except` 排除列出的工作区；`all` 对所有工作区生效。未生效的工作区里 `wolf_*` 工具
-会直接报错，会话摘要、读写拦截、watcher 与自动重扫都会跳过，也不会在该工作区创建
-`.dshwolf/`。`enabled: false` 则全局关闭。
+### 工作区生效范围
 
-**多文件夹工作区与 scope 边界**：DSH 工作区环境的目录资源达到两个及以上时
-（`workspaceMemory: auto`，或 `always` 强制），跨 scope 的总记忆放在
-`$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/`（`STATUS.md`、`cerebrum.md`、
-`memory.md`、`buglog.json`、`scopes.json`、`workspace.json` 等），会话运行时状态在
-`$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`，可重建缓存（如
-buglog FTS）在 `$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`。单文件夹工作区
-继续只使用 `<folder>/.dshwolf/`。任意嵌套目录里的 `.dshwolf/` 是 scope 边界：父 scope
-的地图扫描不进入该子树，`wolf_map` 会列出被排除的嵌套 scope；跨 scope 的读写不会被
-记入父 scope。`wolf_status` / `wolf_learn` / `wolf_bug` 支持
-`target: 'workspace'` 显式读写工作区总记忆，默认写当前 scope。工作区 ID 筛选优先于
-旧路径列表；会话未解析到工作区时回退到路径匹配。旧的 `~/.dsh-wolf-registry.json`
-会在首次使用时迁移到 `$DSH_HOME/data/dsh-openwolf/registry.json`。
+`enabled` 是总开关；`workspaceMode` 决定插件在哪些工作区生效：
+
+| 模式 | 行为 |
+|---|---|
+| `all`（默认） | 所有工作区生效 |
+| `only` | 仅列表中的工作区生效 |
+| `except` | 除列表中的工作区外全部生效 |
+
+列表项来自 DSH 已注册的工作区。插件设置里只有**一个工作区列表**：勾选会同时写入
+`workspaceIds`（DSH 工作区 ID）与 `workspaces`（该工作区的文件夹路径）。匹配时优先用
+会话解析出的工作区 ID；会话解析不到工作区（例如命令行、headless 会话）时回退到路径
+匹配。同一主目录可以被多个工作区共用，ID 才是工作区的唯一标识。
+
+未生效的工作区里：`wolf_*` 工具直接报错，会话摘要、读写拦截、watcher 与自动重扫全部
+跳过，也不会创建 `.dshwolf/`。`enabled: false` 则全局关闭。
 
 **工作区生效开关就是信任边界。** 生效的工作区里插件完整注入并工作（包括
 `.dshwolf/OPENWOLF.md` 与记忆学习到的内容）；未生效的工作区整体停用，不做“部分
 注入”或静默跳过。
+
+### 文件夹级记忆（scope 边界）
+
+每个文件夹都有自己的局部大脑 `<folder>/.dshwolf/`，保存该 scope 的代码地图、扫描状态
+与记忆（`STATUS.md`、`cerebrum.md`、`memory.md`、`buglog.json` 等）。任意嵌套子目录里的
+`.dshwolf/` 都是 **scope 边界**：父 scope 的扫描不进入该子树，`wolf_map` 会列出被排除的
+嵌套 scope，跨 scope 的读/写不会被记入父 scope。
+
+单文件夹工作区只用这一层，没有额外的总记忆。文件夹级配置（`token-ledger.json`、
+`cron-tasks.json`、`config.json`）也留在各文件夹的 `.dshwolf/` 里。
+
+### 工作区级总记忆（多文件夹工作区）
+
+这是独立于「生效范围」与「scope 边界」的另一层记忆，只为多文件夹工作区建立：
+
+- `workspaceMemory: auto`（默认）：工作区环境包含两个及以上文件夹时创建；`always`：
+  始终创建；`never`：关闭。
+- 位置：`$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/`（`STATUS.md`、
+  `cerebrum.md`、`memory.md`、`buglog.json`、`scopes.json`、`workspace.json` 等，只放跨
+  scope 的内容）；会话运行时状态在
+  `$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`；可重建缓存（如
+  buglog FTS）在 `$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`。
+- 会话启动时注入工作区总记忆摘要，再注入当前 scope 的局部摘要；不会默认注入其他
+  scope 的内容。
+- `wolf_status` / `wolf_learn` / `wolf_bug` 默认读写当前 scope，传
+  `target: 'workspace'` 才读写工作区总记忆。
+- 单文件夹工作区继续只使用 `<folder>/.dshwolf/`。从 1 个文件夹变为多个时只创建总记忆
+  骨架，不自动合并已有文件夹大脑；从多个变回 1 个时总记忆保留（休眠），不自动删除。
 
 `sessionDigestBudgetTokens`、`rescanIntervalHours`、`symbolThresholdTokens` 在
 插件设置里配置；`.dshwolf/config.json` 承载按 agent 的 `budgets`、`state_budgets`

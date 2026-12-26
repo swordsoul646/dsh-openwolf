@@ -19,7 +19,17 @@
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D20.19-2ea44f" alt="Node.js" /></a>
 </p>
 
+## Compatibility
+
+> **DeepSeek Harness `^0.4.0-alpha.2`** (`engines.dsh`) · **Node.js `>= 20.19.0`** (`engines.node`) · Windows / macOS / Linux
+
+- Verified to load on DSH `0.4.0-alpha.2` (the `wolf_*` tools and bundled skills register).
+- **Support floor: DSH `0.4.0-alpha.2`.** Workspace-level total memory depends on the multi-directory `workspaceRegistry` resource API that arrives in alpha.2; hosts at 0.4.0-alpha.1 or earlier (including 0.3.0-rc.5 and 0.3.x) are refused by DSH per `engines.dsh`, and this package does not maintain an older-version compatibility branch.
+- Runtime host packages (`peerDependencies`): `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session` at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`; `@deepseek-ai/schemastery` at `>= 3.20.0 < 4`.
+- The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer because it owns the session-format generation (`SESSION_FORMAT_VERSION`): a host that changes the format must be visible in the declaration.
+
 <p align="center">
+  <a href="#compatibility"><b>Compatibility</b></a> &nbsp;&middot;&nbsp;
   <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
   <a href="#what-it-creates"><b>What It Creates</b></a> &nbsp;&middot;&nbsp;
   <a href="#initialize-and-keep-it-fresh"><b>Initialize</b></a> &nbsp;&middot;&nbsp;
@@ -326,6 +336,9 @@ Every command also exists as a session tool (`wolf_map`, `wolf_file`,
 `wolf_bug`, `wolf_report`, `wolf_schedule`) — the model can do all of this
 itself, so the CLI is only for humans, scripts, and cron.
 
+The global project registry lives at `$DSH_HOME/data/dsh-openwolf/registry.json`;
+the old `~/.dsh-wolf-registry.json` is migrated on first use.
+
 **Running the CLI from DSH**: with the plugin installed in the profile, type
 `/wolf-cli <args>` in the chat composer. The argument string is passed to
 `dshwolf` as written and runs against the current session workspace:
@@ -344,37 +357,13 @@ enters model context. Single and double quotes group arguments (backslashes stay
 literal, so Windows paths work as typed). Long-running commands such as
 `dashboard` and `serve` are rejected; run those in a terminal. Apart from
 `--help` / `--version`, the command follows the plugin's workspace switches
-(`enabled` / `workspaceMode` / `workspaces`).
+(`enabled` / `workspaceMode` / `workspaces` / `workspaceIds`).
 
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their
 own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
 `dshwolf bug --help`, `dshwolf harness --help` (or just the group name).
 `wolf` also works as an alias.
-
-## Requirements
-
-- Node.js **>= 20.19.0** (`engines.node`)
-- DeepSeek Harness **^0.4.0-alpha.2** (`engines.dsh`)
-- Host packages used at runtime (`peerDependencies`): `@deepseek-ai/dsh-tools`,
-  `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session`
-  at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`; `@deepseek-ai/schemastery`
-  at `>= 3.20.0 < 4`
-- A DeepSeek Harness profile (any: `web`, `headless`, …)
-- Windows, macOS, or Linux
-
-Verified to load on DSH `0.4.0-alpha.2` (the `wolf_*` tools and skills register).
-
-> **Support floor: DSH 0.4.0-alpha.2.** Multi-folder workspaces (workspace total
-> memory) depend on the multi-directory `workspaceRegistry` resource API that
-> arrives in alpha.2. Hosts at 0.4.0-alpha.1 or earlier (including 0.3.0-rc.5
-> and 0.3.x) are unsupported and are refused by DSH per `engines.dsh`; this
-> package does not maintain an older-version compatibility branch.
-
-> The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is
-> what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer
-> because it owns the session-format generation (`SESSION_FORMAT_VERSION`): a host that
-> changes the format must be visible in the declaration.
 
 ## Config
 
@@ -390,8 +379,8 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
   config:
     enabled: true             # master switch
     workspaceMode: all        # all | only (listed workspaces) | except (all but listed)
-    workspaces: []            # workspace root paths; ~ and quoted pastes are accepted
-    workspaceIds: []          # DSH workspace ids (preferred over paths; several workspaces may share a directory)
+    workspaces: []            # workspace root paths (fallback; written by the settings checklist; ~ and quoted pastes accepted)
+    workspaceIds: []          # DSH workspace ids (preferred over paths; written together with paths by the settings checklist)
     workspaceMemory: auto     # auto (when the workspace has 2+ folders) | always | never
     maxMapBytes: 16384        # cap on the map text returned by wolf_map (bytes)
     maxFileBytes: 65536       # files larger than this are listed, not opened
@@ -416,35 +405,65 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     autoRescanMinutes: 0      # auto-rescan cached roots every N minutes (0 = off)
 ```
 
-**Per-workspace activation:** `workspaceMode: only` activates the plugin only in
-the listed workspaces; `except` excludes them; `all` activates it everywhere. In
-an out-of-scope workspace `wolf_*` tools return an error, and the session digest,
-read/write interception, watchers and auto-rescan are skipped without creating a
-`.dshwolf/` directory. `enabled: false` turns the plugin off globally.
+### Workspace activation
 
-**Multi-folder workspaces and scope boundaries:** when a DSH workspace
-environment exposes two or more directory resources (`workspaceMemory: auto`,
-or `always` to force it; `never` disables it), cross-scope total memory lives
-in `$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/` (`STATUS.md`,
-`cerebrum.md`, `memory.md`, `buglog.json`, `scopes.json`, `workspace.json`, …),
-session runtime state in
-`$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`, and
-rebuildable caches (such as the buglog FTS index) in
-`$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`. Single-folder
-workspaces keep using only `<folder>/.dshwolf/`. A nested `.dshwolf/` marks a
-scope boundary: the parent map never enters that subtree and `wolf_map` lists
-the excluded nested scopes; cross-scope reads/writes are not recorded in the
-parent scope. `wolf_status` / `wolf_learn` / `wolf_bug` accept
-`target: 'workspace'` to read/write workspace total memory explicitly (the
-default is the current scope). Workspace-id filtering takes precedence over
-the legacy path list, falling back to paths when the session does not resolve
-to a workspace. The old `~/.dsh-wolf-registry.json` is migrated on first use
-to `$DSH_HOME/data/dsh-openwolf/registry.json`.
+`enabled` is the master switch; `workspaceMode` decides where the plugin is active:
+
+| Mode | Behavior |
+|---|---|
+| `all` (default) | Active in every workspace |
+| `only` | Active only in the listed workspaces |
+| `except` | Active in every workspace except the listed ones |
+
+List entries come from the workspaces registered in DSH. The settings page shows a
+**single workspace list**: ticking a workspace writes both `workspaceIds` (the DSH
+workspace id) and `workspaces` (the workspace's folder paths). Matching prefers
+the workspace id resolved for the session and falls back to paths when no
+workspace resolves (for example command-line or headless sessions). Several
+workspaces can share one main directory, so the id is the workspace's identity.
+
+In an out-of-scope workspace: `wolf_*` tools return an error, and the session
+digest, read/write interception, watchers and auto-rescan are skipped without
+creating a `.dshwolf/` directory. `enabled: false` turns the plugin off globally.
 
 **The workspace switch is the trust boundary.** An enabled workspace runs the
 full plugin (including `.dshwolf/OPENWOLF.md` and learned memory content); an
 out-of-scope workspace runs nothing — there is no partial injection or silent
 skip.
+
+### Folder-level memory (scope boundaries)
+
+Every folder has its own local brain at `<folder>/.dshwolf/`, holding that scope's
+code map, scan state, and memory (`STATUS.md`, `cerebrum.md`, `memory.md`,
+`buglog.json`, …). Any nested `.dshwolf/` marks a **scope boundary**: parent scans
+never enter that subtree, `wolf_map` lists the excluded nested scopes, and
+cross-scope reads/writes are not recorded in the parent scope.
+
+A single-folder workspace uses only this layer. Folder-level config
+(`token-ledger.json`, `cron-tasks.json`, `config.json`) also stays in each
+folder's `.dshwolf/`.
+
+### Workspace-level total memory (multi-folder workspaces)
+
+This is a separate layer from both activation and scope boundaries, created only
+for multi-folder workspaces:
+
+- `workspaceMemory: auto` (default): create when the workspace environment has two
+  or more folders; `always`: always create; `never`: off.
+- Location: `$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/` (`STATUS.md`,
+  `cerebrum.md`, `memory.md`, `buglog.json`, `scopes.json`, `workspace.json`, … —
+  cross-scope content only); session runtime state in
+  `$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`; rebuildable
+  caches (such as the buglog FTS index) in
+  `$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`.
+- Session startup injects the workspace summary, then the current scope digest;
+  other scopes are not injected by default.
+- `wolf_status` / `wolf_learn` / `wolf_bug` read and write the current scope by
+  default; pass `target: 'workspace'` to use workspace total memory explicitly.
+- Single-folder workspaces keep using only `<folder>/.dshwolf/`. Going from one
+  folder to several only creates the total-memory skeleton and never merges
+  existing folder brains; going back to one folder keeps the total memory
+  (dormant) without deleting it.
 
 `sessionDigestBudgetTokens`, `rescanIntervalHours`, and `symbolThresholdTokens`
 live only in the plugin settings; `.dshwolf/config.json` keeps per-agent

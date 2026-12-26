@@ -5,6 +5,23 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Fixed
+
+- **Duplicate workspace list in settings.** The settings page no longer renders
+  two separate workspace checklists (`workspaces` paths and `workspaceIds` ids).
+  A single checklist drives both: ticking a workspace stores its id and its
+  folder paths, so sessions that resolve to a workspace match by id and
+  unresolved ones (CLI/headless) fall back to paths.
+
+### Changed
+
+- **README readability.** The DSH support floor (`^0.4.0-alpha.2`) and Node
+  requirement moved to the top; workspace activation, folder-level scope
+  boundaries, and workspace-level total memory are documented as three
+  independent concepts in both READMEs.
+
 ## [0.13.0] — 2026-12-26
 
 ### Added
