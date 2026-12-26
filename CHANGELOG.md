@@ -9,6 +9,9 @@ promoted to `latest` when verified. Version history follows
 
 ### Fixed
 
+- **Plugin list display name.** Added `locale/zh.json` and `locale/en.json`
+  bundle metadata (`meta.title` / `meta.description`) so the Plugins list shows
+  **OpenWolf** with a description instead of falling back to the package name.
 - **Duplicate workspace list in settings.** The settings page no longer renders
   two separate workspace checklists (`workspaces` paths and `workspaceIds` ids).
   A single checklist drives both: ticking a workspace stores its id and its

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenWolf",
+    "description": "The second brain for DeepSeek Harness: a pre-indexed code map, session digests, and read/write interception that end whole-file rereads."
+  }
+}
