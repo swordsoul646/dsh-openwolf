@@ -31,7 +31,7 @@ promoted to `latest` when verified. Version history follows
   older ones move to `.dshwolf/archive/STATUS-<timestamp>.md` with a restore
   pointer. `## 🚀 Next phase` and `## 🧭 Notes` are untouched. The `wolf_status`
   result reports the archived count and path.
-- **Cerebrum size check (non-LLM).** The threshold is the new plugin setting
+- **Cerebrum size check (static).** The threshold is the new plugin setting
   `cerebrumWarnTokens` (default 2000 tokens; `0` falls back to the workspace
   `state_budgets['cerebrum.md']`). When `cerebrum.md` exceeds it, the session
   digest adds a `## Memory pressure` reminder telling the model to ask the user
@@ -49,6 +49,10 @@ promoted to `latest` when verified. Version history follows
   `--keep=N` (previously fixed at 20).
 - `dshwolf memory` also supports `add <section> <entry> [dir]` and
   `bug <error> <fix> [--file=<path>] [dir]` for manual writes.
+- `/wolf-cli status` now reports the cerebrum size against the effective
+  threshold (the plugin's `cerebrumWarnTokens`, falling back to the workspace
+  `state_budgets['cerebrum.md']`), matching the reminder and `wolf_report`.
+  A standalone `dshwolf status` still uses the workspace `state_budgets`.
 
 ### Fixed
 

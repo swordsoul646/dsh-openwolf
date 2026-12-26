@@ -383,8 +383,8 @@ cron 用的。
   - `manual`：禁止模型写入；由你用 `/wolf-cli memory add <section> <entry>`、`/wolf-cli memory bug <error> <fix>`，或直接编辑 `.dshwolf/cerebrum.md` / `buglog.json` 记录。`wolf_bug` 的搜索仍然可用。
 - `memoryAutoArchive`（默认开启）只归档 `memory.md` 的旧动作行：首轮对话开始时只做一次无输出的到期检测，首轮对话结束时执行；把超过 `memoryArchiveDays`（默认 30）天的行移入 `.dshwolf/archive/`，始终保留最新 `memoryArchiveKeep`（默认 20）行，并在 `memory.md` 留恢复指针。如果首轮对话没有正常结束（例如异常退出），下次会话的首轮对话结束时会重试。
 - `statusAutoArchive`（默认开启）：`STATUS.md` 超过 `state_budgets['STATUS.md']`（默认 1000 tokens）时，在下一次 `wolf_status` 写入后把超出 `statusArchiveKeep`（默认 10）的旧 `## ✅ Done` 条目移入 `.dshwolf/archive/STATUS-<timestamp>.md`，保留最新 N 条与恢复指针；`## 🚀 Next phase` 和 `## 🧭 Notes` 不动。
-- cerebrum 大小检查（非 LLM）：阈值是插件设置 `cerebrumWarnTokens`（默认 2000 tokens；0 = 回退到 `.dshwolf/config.json` 的 `state_budgets['cerebrum.md']`）。超限时新会话摘要加 `## Memory pressure` 提醒模型让你压缩；`wolf_report` 和 `wolf_learn` 使用同一阈值并提示。只提醒，不自动裁剪/改写。`dshwolf status` 也显示 cerebrum 大小（按工作区 `state_budgets`）。
-- `cerebrum.md` / `buglog.json` 目前没有自动裁剪；cerebrum 已压缩一次，后续压缩工具待定。
+- cerebrum 大小检查（静态）：阈值是插件设置 `cerebrumWarnTokens`（默认 2000 tokens；0 = 回退到 `.dshwolf/config.json` 的 `state_budgets['cerebrum.md']`）。超限时新会话摘要加 `## Memory pressure` 提醒模型让你压缩；`wolf_report` 和 `wolf_learn` 使用同一阈值并提示。只提醒，不自动裁剪/改写，压缩交给模型在会话中处理。`/wolf-cli status` 也按当前生效阈值显示 cerebrum 大小（独立运行 `dshwolf status` 仍按工作区 `state_budgets`）。
+- `cerebrum.md` / `buglog.json` 目前没有自动裁剪；超限只提醒，压缩交给模型在会话中处理。
 
 ### 工作区生效范围
 

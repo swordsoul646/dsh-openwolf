@@ -720,7 +720,10 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       const state = await brain.readScanState()
       const ledger = await brain.readLedger()
       const buglog = await brain.readBuglog()
-      const cerebrum = cerebrumSizeStatus(await brain.readCerebrum(), await brain.stateBudgetTokens('cerebrum.md'))
+      const cerebrumBudget = Number.isFinite(options.cerebrumWarnTokens) && options.cerebrumWarnTokens > 0
+        ? options.cerebrumWarnTokens
+        : await brain.stateBudgetTokens('cerebrum.md')
+      const cerebrum = cerebrumSizeStatus(await brain.readCerebrum(), cerebrumBudget)
       if (rest.includes('--json')) {
         io.out(JSON.stringify({
           dir, digestBudget: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,

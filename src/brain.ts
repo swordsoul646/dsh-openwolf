@@ -234,7 +234,7 @@ export function estimateTokens(text: string, type: 'code' | 'prose' | 'mixed' = 
   return Math.max(1, Math.ceil(text.length / perToken))
 }
 
-/** Non-LLM size check for cerebrum.md against its configured state budget. */
+/** Static size check for cerebrum.md against its configured state budget. */
 export function cerebrumSizeStatus(text: string, budget: number): { tokens: number; budget: number; overBudget: boolean } {
   const tokens = estimateTokens(text, 'prose')
   return { tokens, budget, overBudget: tokens > budget }

@@ -116,6 +116,54 @@ test('scan through the command writes the brain in the session workspace', async
   assert.match(status.text, /dsh-openwolf|brain|\.dshwolf/i)
 })
 
+test('status uses the plugin cerebrum threshold when provided, else the workspace budget', async () => {
+  const plain = await executeWolfCliCommand({ rawInput: 'status', cwd: dir, workspaceEnabled: alwaysEnabled })
+  assert.equal(plain.kind, 'success')
+  assert.match(plain.text, /cerebrum: ~\d+ tokens \(budget 2000\)/)
+
+  const strict = await executeWolfCliCommand({
+    rawInput: 'status',
+    cwd: dir,
+    workspaceEnabled: alwaysEnabled,
+    cerebrumWarnTokens: 5,
+  })
+  assert.equal(strict.kind, 'success')
+  assert.match(strict.text, /cerebrum: ~\d+ tokens \(budget 5\) — over budget/)
+
+  const json = await executeWolfCliCommand({
+    rawInput: 'status --json',
+    cwd: dir,
+    workspaceEnabled: alwaysEnabled,
+    cerebrumWarnTokens: 5,
+  })
+  assert.equal(json.kind, 'success')
+  assert.match(json.text, /"cerebrumBudget":5/)
+})
+
+test('registerWolfCliCommand reads the cerebrum threshold live on every invocation', async () => {
+  let definition: Parameters<WolfCliCommandsService['register']>[0] | undefined
+  const service: WolfCliCommandsService = {
+    register(def) {
+      definition = def
+      return () => {}
+    },
+  }
+  let threshold = 11
+  registerWolfCliCommand(service, alwaysEnabled, () => threshold)
+  assert.ok(definition !== undefined)
+  const invocation: WolfCliInvocation = {
+    rawInput: 'status',
+    agent: { session: { header: { cwd: dir } } },
+  }
+  const first = await definition.handler(invocation)
+  assert.equal(first.kind, 'success')
+  assert.match(first.text ?? '', /cerebrum: ~\d+ tokens \(budget 11\)/)
+  threshold = 22
+  const second = await definition.handler(invocation)
+  assert.equal(second.kind, 'success')
+  assert.match(second.text ?? '', /cerebrum: ~\d+ tokens \(budget 22\)/)
+})
+
 test('registerWolfCliCommand registers wolf-cli and routes invocations to the session cwd', async () => {
   let definition: Parameters<WolfCliCommandsService['register']>[0] | undefined
   let disposed = false
@@ -162,7 +210,7 @@ test('the plugin registers /wolf-cli when a host command service is composed', a
   const app = new Context()
   app.plugin(SystemPrompt)
   app.plugin(ToolRuntime)
-  app.plugin(openwolf, { watch: false, skillsEnabled: false, digestEnabled: false })
+  app.plugin(openwolf, { watch: false, skillsEnabled: false, digestEnabled: false, cerebrumWarnTokens: 7 })
   app.plugin(FakeCommands)
 
   let commands: FakeCommands | undefined
@@ -180,4 +228,12 @@ test('the plugin registers /wolf-cli when a host command service is composed', a
   })
   assert.equal(result.kind, 'success')
   assert.match(result.text ?? '', /^dshwolf /)
+
+  // The plugin's live cerebrum threshold reaches the CLI through the command.
+  const status = await commands.definition.handler({
+    rawInput: 'status',
+    agent: { session: { header: { cwd: dir } } },
+  })
+  assert.equal(status.kind, 'success')
+  assert.match(status.text ?? '', /cerebrum: ~\d+ tokens \(budget 7\)/)
 })

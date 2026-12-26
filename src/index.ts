@@ -632,7 +632,11 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   // tools on a UI-only capability.
   ctx.inject(['commands'], (inner: any) => {
     inner.effect(
-      () => registerWolfCliCommand(inner.commands as WolfCliCommandsService, workspaceEnabled),
+      () => registerWolfCliCommand(
+        inner.commands as WolfCliCommandsService,
+        workspaceEnabled,
+        () => config.cerebrumWarnTokens,
+      ),
       'openwolf: /wolf-cli command',
     )
   })

@@ -260,7 +260,7 @@ export async function buildSessionDigest(
     tryAdd(`## Project memory (read on demand)\n${indexLines.join('\n')}`)
   }
 
-  // Non-LLM memory-pressure check: when cerebrum.md exceeds its configured
+  // Static memory-pressure check: when cerebrum.md exceeds its configured
   // state budget, remind the model to tell the user to compress it. Nothing is
   // trimmed or rewritten here; this is only a local size check.
   const cerebrumState = stateFiles.find((s) => s?.file === 'cerebrum.md')

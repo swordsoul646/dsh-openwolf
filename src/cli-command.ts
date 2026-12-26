@@ -24,6 +24,8 @@ export interface WolfCliIo {
 export interface WolfCliOptions {
   /** Directory the CLI treats as `process.cwd()`; relative paths resolve against it. */
   cwd?: string
+  /** Plugin's cerebrum warning threshold; 0/undefined falls back to the workspace budget. */
+  cerebrumWarnTokens?: number
 }
 
 /** The CLI entry point (`main` from `bin/wolf.mjs`). */
@@ -67,6 +69,8 @@ export interface WolfCliCommandOptions {
   cwd: string
   /** Whether the plugin operates in a workspace root (master switch + scope). */
   workspaceEnabled: (root: string) => boolean
+  /** Plugin's cerebrum warning threshold; 0/undefined falls back to the workspace budget. */
+  cerebrumWarnTokens?: number
 }
 
 let cliMainPromise: Promise<WolfCliMain> | undefined
@@ -133,7 +137,7 @@ export function clampWolfCliOutput(text: string, maxChars: number = WOLF_CLI_MAX
 }
 
 /** Run the CLI in-process with captured output, against `cwd` instead of the host cwd. */
-export async function runWolfCli(argv: readonly string[], cwd: string): Promise<WolfCliOutcome> {
+export async function runWolfCli(argv: readonly string[], cwd: string, cerebrumWarnTokens?: number): Promise<WolfCliOutcome> {
   const lines: string[] = []
   const io: WolfCliIo = {
     out: (line) => { lines.push(String(line)) },
@@ -142,7 +146,10 @@ export async function runWolfCli(argv: readonly string[], cwd: string): Promise<
     },
   }
   const main = await loadWolfCliMain()
-  const code = await main([...argv], io, { cwd })
+  const code = await main([...argv], io, {
+    cwd,
+    ...(cerebrumWarnTokens !== undefined ? { cerebrumWarnTokens } : {}),
+  })
   return { code, text: clampWolfCliOutput(lines.join('\n')) }
 }
 
@@ -169,7 +176,7 @@ export async function executeWolfCliCommand(options: WolfCliCommandOptions): Pro
     }
   }
   try {
-    const { code, text } = await runWolfCli(args, options.cwd)
+    const { code, text } = await runWolfCli(args, options.cwd, options.cerebrumWarnTokens)
     const body = text === ''
       ? (code === 0 ? 'dshwolf: no output' : `dshwolf exited with code ${code}`)
       : text
@@ -184,11 +191,13 @@ export async function executeWolfCliCommand(options: WolfCliCommandOptions): Pro
  * Register `/wolf-cli` on the host command registry.
  * @param service - the host `commands` service.
  * @param workspaceEnabled - the plugin's workspace enablement check.
+ * @param getCerebrumWarnTokens - live getter for the plugin's cerebrum threshold.
  * @returns the registration disposer.
  */
 export function registerWolfCliCommand(
   service: WolfCliCommandsService,
   workspaceEnabled: (root: string) => boolean,
+  getCerebrumWarnTokens?: () => number,
 ): () => void {
   return service.register({
     name: WOLF_CLI_COMMAND_NAME,
@@ -198,6 +207,7 @@ export function registerWolfCliCommand(
       rawInput: invocation.rawInput ?? '',
       cwd: invocation.agent?.session?.header?.cwd ?? process.cwd(),
       workspaceEnabled,
+      ...(getCerebrumWarnTokens !== undefined ? { cerebrumWarnTokens: getCerebrumWarnTokens() } : {}),
     }),
   })
 }
