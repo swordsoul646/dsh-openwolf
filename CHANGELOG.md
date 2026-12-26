@@ -5,6 +5,17 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Fixed
+
+- **Missing target directories now fail instead of being created.** Every
+  workspace command requires its target directory to exist; only
+  `dshwolf init` may create one. A mistyped or chat-forwarded positional (for
+  example a `/wolf-cli status ...` sentence) no longer creates a stray
+  directory with a default `.dshwolf/` inside it. `cron` positionals are also
+  parsed correctly so the action/id is never mistaken for the target directory.
+
 ## [0.14.0] — 2026-12-26
 
 ### Added

@@ -199,7 +199,9 @@ test('import-openwolf CLI prints a merge summary and exits 0; missing source exi
   assert.match(out, /backup:/)
 
   err = ''
-  const missing = await main(['import-openwolf', join(cliRoot, 'nope')], io)
+  const missingTarget = join(cliRoot, 'nope')
+  await mkdir(missingTarget, { recursive: true })
+  const missing = await main(['import-openwolf', missingTarget], io)
   assert.equal(missing, 1)
   assert.match(err, /no OpenWolf brain found/)
 })

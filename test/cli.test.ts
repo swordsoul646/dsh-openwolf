@@ -11,7 +11,7 @@ import {
   commandLineMatchesDaemon,
 } from '../bin/wolf.mjs'
 import { WolfBrain } from '../src/brain.ts'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, chmod } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, chmod, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir, hostname } from 'node:os'
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -161,6 +161,51 @@ test('dshwolf status warns when cerebrum exceeds its state budget', async () => 
     out = ''
     assert.equal(await main(['status', '--json', project], io), 0)
     assert.match(out, /"cerebrumOverBudget":true/)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
+})
+
+test('workspace commands refuse a missing target directory instead of creating it', async () => {
+  const missing = join(dir, 'no-such-project')
+  for (const args of [
+    ['status', missing],
+    ['report', missing],
+    ['scan', missing],
+    ['memory', 'add', 'Conventions', 'use tabs', missing],
+    ['find', 'app', `--dir=${missing}`],
+    ['map', `--dir=${missing}`],
+    ['cron', 'add', 'nightly', '0 * * * *', 'scan', missing],
+  ]) {
+    out = ''
+    err = ''
+    const code = await main(args, io)
+    assert.equal(code, 1, `${args[0]} should exit 1`)
+    assert.match(err, /directory not found/)
+    await assert.rejects(access(missing), `${args[0]} must not create the directory`)
+  }
+})
+
+test('only init creates a missing workspace directory', async () => {
+  const fresh = join(dir, 'fresh-project')
+  out = ''
+  err = ''
+  assert.equal(await main(['init', fresh], io), 0)
+  assert.match(out, /brain initialized/)
+  assert.match(await readFile(join(fresh, '.dshwolf/STATUS.md'), 'utf8'), /# STATUS/)
+  await rm(fresh, { recursive: true, force: true })
+})
+
+test('cron add without a dir argument targets the cwd, not the action keyword', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'openwolf-cron-dir-'))
+  try {
+    await writeFile(join(project, 'a.txt'), 'a\n')
+    out = ''
+    err = ''
+    assert.equal(await main(['cron', 'add', 'nightly', '0 * * * *', 'scan'], io, { cwd: project }), 0)
+    assert.match(out, /added cron task/)
+    await access(join(project, '.dshwolf', 'cron-tasks.json'))
+    await assert.rejects(access(join(project, 'scan')), 'the action keyword must not become a directory')
   } finally {
     await rm(project, { recursive: true, force: true })
   }

@@ -278,7 +278,9 @@ stream re-renders the active panel the moment a brain file changes, with a
 ## Commands
 
 All commands take an optional directory (default: current working directory).
-They are grouped by what you are trying to do:
+The target directory must already exist: except for `dshwolf init`, commands
+fail on a missing directory instead of creating it (so a stray argument is
+never treated as a workspace). They are grouped by what you are trying to do:
 
 **Brain lifecycle**
 

@@ -140,6 +140,18 @@ test('status uses the plugin cerebrum threshold when provided, else the workspac
   assert.match(json.text, /"cerebrumBudget":5/)
 })
 
+test('a chat sentence parsed as a status argument does not create a directory', async () => {
+  const stray = '这些都做完后走新版本发布流程'
+  const result = await executeWolfCliCommand({
+    rawInput: `status ${stray}`,
+    cwd: dir,
+    workspaceEnabled: alwaysEnabled,
+  })
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /directory not found/)
+  await assert.rejects(access(join(dir, stray)))
+})
+
 test('registerWolfCliCommand reads the cerebrum threshold live on every invocation', async () => {
   let definition: Parameters<WolfCliCommandsService['register']>[0] | undefined
   const service: WolfCliCommandsService = {

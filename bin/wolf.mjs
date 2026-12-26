@@ -86,6 +86,33 @@ function resolveDir(argv, cwd = process.cwd()) {
   return last !== undefined ? resolve(cwd, last) : cwd
 }
 
+/**
+ * Require an existing directory for a workspace command.
+ *
+ * Only `init` may create a workspace directory. A mistyped or chat-forwarded
+ * positional (for example a `/wolf-cli status ...` sentence) must fail instead
+ * of creating a stray directory with a default `.dshwolf/` inside it.
+ */
+async function requireExistingDir(dir, io) {
+  let info
+  try {
+    info = await stat(dir)
+  } catch {
+    io.err(`directory not found: ${dir} — run \`dshwolf init ${dir}\` to create it`)
+    return false
+  }
+  if (!info.isDirectory()) {
+    io.err(`not a directory: ${dir}`)
+    return false
+  }
+  return true
+}
+
+/** Commands whose top-level `[dir]` argument must already exist. */
+const EXISTING_DIR_COMMANDS = new Set([
+  'scan', 'import-openwolf', 'status', 'report', 'bench', 'register', 'backups', 'serve', 'dashboard',
+])
+
 /** Read `--name=value` or `--name value` (OpenWolf-style). */
 function flagValue(rest, name, fallback) {
   const eq = rest.find((a) => a.startsWith(`--${name}=`))
@@ -587,6 +614,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
   }
 
   const dir = resolveDir(rest, cwd)
+  // `init` is the only command allowed to create a workspace directory.
+  if (EXISTING_DIR_COMMANDS.has(cmd) && !(await requireExistingDir(dir, io))) return 1
   const brain = new WolfBrain(dir, '.dshwolf')
 
   switch (cmd) {
@@ -788,6 +817,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 2
       }
       const usageDir = resolve(flag(rest, 'dir', cwd))
+      if (!(await requireExistingDir(usageDir, io))) return 1
       const usageBrain = new WolfBrain(usageDir, '.dshwolf')
       await usageBrain.ensure()
       const ledger = await usageBrain.readLedger()
@@ -839,7 +869,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           io.err('invalid --keep value')
           return 2
         }
-        const memoryDir = flag(rest, 'dir', resolveDir(rest.slice(1), cwd))
+        const memoryDir = resolve(cwd, flag(rest, 'dir', resolveDir(rest.slice(1), cwd)))
+        if (!(await requireExistingDir(memoryDir, io))) return 1
         const memoryBrain = new WolfBrain(memoryDir, '.dshwolf')
         await memoryBrain.ensure()
         const result = await memoryBrain.archiveMemory({ days, keepLatest })
@@ -860,7 +891,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         // `<section> <entry> [dir]` or `<error> <fix> [dir]`; `--dir=` wins,
         // and a third positional is the target directory.
         const positional = rest.slice(1).filter((a) => !a.startsWith('-'))
-        const targetDir = flag(rest, 'dir', positional.length >= 3 ? resolve(cwd, positional[2]) : cwd)
+        const targetDir = resolve(cwd, flag(rest, 'dir', positional.length >= 3 ? resolve(cwd, positional[2]) : cwd))
+        if (!(await requireExistingDir(targetDir, io))) return 1
         const manualBrain = new WolfBrain(targetDir, '.dshwolf')
         if (sub === 'add') {
           const [section, entry] = positional
@@ -928,7 +960,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_FIND)
         return 0
       }
-      const findDir = resolve(flagValue(rest, 'dir', cwd))
+      const findDir = resolve(cwd, flagValue(rest, 'dir', cwd))
+      if (!(await requireExistingDir(findDir, io))) return 1
       const fileArg = flagValue(rest, 'file', undefined)
       const limit = Number(flagValue(rest, 'limit', '20'))
       if (!Number.isFinite(limit) || limit <= 0) {
@@ -981,7 +1014,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_MAP)
         return 0
       }
-      const mapDir = resolve(flagValue(rest, 'dir', cwd))
+      const mapDir = resolve(cwd, flagValue(rest, 'dir', cwd))
+      if (!(await requireExistingDir(mapDir, io))) return 1
       const focus = flagValue(rest, 'focus', undefined)
       const budget = Number(flagValue(rest, 'budget', '800'))
       if (!Number.isFinite(budget) || budget <= 0) {
@@ -1002,8 +1036,9 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 2
       }
       // bug search has no positional dir (free-text terms); use --dir= or cwd.
-      const searchDir = flag(rest, 'dir', cwd)
-      const searchBrain = new WolfBrain(resolve(searchDir), '.dshwolf')
+      const searchDir = resolve(cwd, flag(rest, 'dir', cwd))
+      if (!(await requireExistingDir(searchDir, io))) return 1
+      const searchBrain = new WolfBrain(searchDir, '.dshwolf')
       await searchBrain.ensure()
       const term = rest.slice(1).filter((a) => !a.startsWith('-')).join(' ')
       const hits = await searchBrain.searchBugs(term)
@@ -1020,6 +1055,16 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.out(HELP_CRON)
         return 0
       }
+      // Positionals: add `<name> <expr> <action> [dir]`; list `[dir]`;
+      // run/remove/enable/disable `<id> [dir]`. The generic last-positional
+      // dir rule would mistake the action or id for the target directory.
+      const positionals = rest.slice(1).filter((a) => !a.startsWith('-'))
+      const cronDirArg = sub === 'add'
+        ? positionals[3]
+        : (sub === 'list' ? positionals[0] : positionals[1])
+      const cronDir = resolve(cwd, flag(rest, 'dir', cronDirArg ?? cwd))
+      if (!(await requireExistingDir(cronDir, io))) return 1
+      const cronBrain = new WolfBrain(cronDir, '.dshwolf')
       if (sub === 'add') {
         const [name, expr, action] = rest.slice(1)
         if (name === undefined || expr === undefined || (action !== 'scan' && action !== 'check')) {
@@ -1032,9 +1077,9 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           io.err(`invalid cron: ${e instanceof Error ? e.message : e}`)
           return 2
         }
-        await brain.ensure()
+        await cronBrain.ensure()
         const id = `task-${Date.now().toString(36)}`
-        await brain.upsertCronTask({
+        await cronBrain.upsertCronTask({
           id, name, expr, action, enabled: true,
           created_at: new Date().toISOString(),
         })
@@ -1042,8 +1087,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         return 0
       }
       if (sub === 'list') {
-        await brain.ensure()
-        const tasks = await brain.readCronTasks()
+        await cronBrain.ensure()
+        const tasks = await cronBrain.readCronTasks()
         if (tasks.length === 0) {
           io.out('no cron tasks')
           return 0
@@ -1057,15 +1102,15 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           io.err('usage: dshwolf cron run <id>')
           return 2
         }
-        await brain.ensure()
-        const tasks = await brain.readCronTasks()
+        await cronBrain.ensure()
+        const tasks = await cronBrain.readCronTasks()
         const task = tasks.find((t) => t.id === id)
         if (task === undefined) {
           io.err(`no such task: ${id}`)
           return 1
         }
-        const { ok, detail } = await runCronAction(dir, task.action, io)
-        await brain.recordCronRun(id, ok ? 'ok' : 'error', detail)
+        const { ok, detail } = await runCronAction(cronDir, task.action, io)
+        await cronBrain.recordCronRun(id, ok ? 'ok' : 'error', detail)
         io.out(`task ${id} (${task.name}) ${ok ? 'ok' : 'FAILED'}: ${detail ?? ''}`)
         return ok ? 0 : 1
       }
@@ -1075,8 +1120,8 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           io.err('usage: dshwolf cron remove <id>')
           return 2
         }
-        await brain.ensure()
-        return (await brain.removeCronTask(id)) ? (io.out(`removed ${id}`), 0) : (io.err(`no such task: ${id}`), 1)
+        await cronBrain.ensure()
+        return (await cronBrain.removeCronTask(id)) ? (io.out(`removed ${id}`), 0) : (io.err(`no such task: ${id}`), 1)
       }
       if (sub === 'enable' || sub === 'disable') {
         const id = rest[1]
@@ -1084,15 +1129,15 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
           io.err(`usage: dshwolf cron ${sub} <id>`)
           return 2
         }
-        await brain.ensure()
-        const tasks = await brain.readCronTasks()
+        await cronBrain.ensure()
+        const tasks = await cronBrain.readCronTasks()
         const task = tasks.find((t) => t.id === id)
         if (task === undefined) {
           io.err(`no such task: ${id}`)
           return 1
         }
         task.enabled = sub === 'enable'
-        await brain.writeCronTasks(tasks)
+        await cronBrain.writeCronTasks(tasks)
         io.out(`${sub}d cron task ${id} (${task.name})`)
         return 0
       }
@@ -1135,6 +1180,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       // `dshwolf restore [tag] [dir]` — tag is the first positional, dir the last.
       const tag = rest.find((a) => !a.startsWith('-'))
       const tagDir = rest.length > 1 ? resolveDir(rest, cwd) : cwd
+      if (!(await requireExistingDir(tagDir, io))) return 1
       try {
         const done = await restoreBrain(tagDir, tag)
         io.out(done)
@@ -1210,6 +1256,7 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       // daemon's layout is `daemon <start|stop> [dir]` — the dir follows the action.
       const restAfter = rest.slice(1)
       const daemonDir = resolveDir(restAfter, cwd)
+      if (!(await requireExistingDir(daemonDir, io))) return 1
       const daemonBrain = new WolfBrain(daemonDir, '.dshwolf')
       const pidPath = join(daemonDir, '.dshwolf/daemon.pid')
       if (action === 'start') {
