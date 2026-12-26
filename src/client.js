@@ -43,8 +43,9 @@ if (loader !== undefined) {
         // Workspace scope and master switch.
         { key: 'enabled', group: 'workspace', kind: 'bool' },
         { key: 'workspaceMode', group: 'workspace', kind: 'enum', options: ['all', 'only', 'except'] },
-        { key: 'workspaceIds', group: 'workspace', kind: 'workspaceIds' },
-        { key: 'workspaces', group: 'workspace', kind: 'list' },
+        // One checklist drives both `workspaceIds` (primary) and `workspaces`
+        // (path fallback); the two fields never render as separate lists.
+        { key: 'workspaceList', group: 'workspace', kind: 'workspaceList' },
         { key: 'workspaceMemory', group: 'workspace', kind: 'enum', options: ['auto', 'always', 'never'] },
         // Session digest and tool interception.
         { key: 'digestEnabled', group: 'session', kind: 'bool' },
@@ -106,14 +107,11 @@ if (loader !== undefined) {
         'f.enabled.hint': '总开关；关闭后所有工作区均不生效。',
         'f.workspaceMode': '工作区范围',
         'f.workspaceMode.hint': '全部工作区生效 / 仅列出的工作区生效 / 排除列出的工作区。',
-        'f.workspaces': '工作区列表',
-        'f.workspaces.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。在工作区生效即视为信任其 .dshwolf 内容；未生效的工作区里插件完全不工作。',
-        'f.workspaces.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
-        'f.workspaces.loading': '正在读取工作区列表…',
-        'f.workspaceIds': '工作区（按 ID）',
-        'f.workspaceIds.hint': '按 DSH 工作区 ID 勾选生效范围（优先于路径列表）；同一主目录可有多个工作区。总记忆位置：$DSH_HOME/data/dsh-openwolf/workspaces/<id>/。',
-        'f.workspaceIds.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
-        'f.workspaceIds.loading': '正在读取工作区列表…',
+        'f.workspaceList': '工作区列表',
+        'f.workspaceList.hint': '勾选要生效的工作区（来自 DSH 已注册的工作区），用于“仅列表”或“排除列表”。勾选会同时记录工作区 ID 与文件夹路径：会话能解析到工作区时按 ID 匹配，解析不到时按路径回退。在工作区生效即视为信任其 .dshwolf 内容；未生效的工作区里插件完全不工作。',
+        'f.workspaceList.noList': '还没有已注册的工作区，请先在 DSH 侧栏添加工作区。',
+        'f.workspaceList.loading': '正在读取工作区列表…',
+        'f.workspaceList.extra': '配置中手动填写（DSH 未注册）',
         'f.workspaceMemory': '工作区总记忆',
         'f.workspaceMemory.hint': 'auto：工作区环境包含两个及以上目录时创建；always：始终创建；never：关闭。总记忆位于 $DSH_HOME/data/dsh-openwolf/workspaces/<id>/。',
         'opt.workspaceMemory.auto': '自动（多文件夹时）',
@@ -187,14 +185,11 @@ if (loader !== undefined) {
         'f.enabled.hint': 'Master switch; when off, no workspace is affected.',
         'f.workspaceMode': 'Workspace scope',
         'f.workspaceMode.hint': 'All workspaces, only the listed workspaces, or all except the listed workspaces.',
-        'f.workspaces': 'Workspace list',
-        'f.workspaces.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes. Enabling a workspace trusts its .dshwolf content; an out-of-scope workspace runs nothing.',
-        'f.workspaces.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
-        'f.workspaces.loading': 'Loading workspaces…',
-        'f.workspaceIds': 'Workspaces (by id)',
-        'f.workspaceIds.hint': 'Tick workspaces by DSH workspace id (preferred over the path list); one main directory can host several workspaces. Total memory lives at $DSH_HOME/data/dsh-openwolf/workspaces/<id>/.',
-        'f.workspaceIds.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
-        'f.workspaceIds.loading': 'Loading workspaces…',
+        'f.workspaceList': 'Workspace list',
+        'f.workspaceList.hint': 'Tick the workspaces to scope (registered in DSH); used by the "only" and "except" modes. Ticking stores both the workspace id and its folder paths: sessions that resolve to a workspace match by id, and unresolved ones fall back to paths. Enabling a workspace trusts its .dshwolf content; an out-of-scope workspace runs nothing.',
+        'f.workspaceList.noList': 'No registered workspaces yet — add one from the DSH sidebar first.',
+        'f.workspaceList.loading': 'Loading workspaces…',
+        'f.workspaceList.extra': 'Configured manually (not registered in DSH)',
         'f.workspaceMemory': 'Workspace total memory',
         'f.workspaceMemory.hint': 'auto: create when the workspace environment has two or more folders; always: always create; never: off. Total memory lives at $DSH_HOME/data/dsh-openwolf/workspaces/<id>/.',
         'opt.workspaceMemory.auto': 'Auto (multi-folder)',
@@ -334,10 +329,6 @@ if (loader !== undefined) {
 
       /** Parse one draft back to the field's schema value. */
       function fromDraft(def, draft) {
-        if (def.key === 'workspaces' || def.key === 'workspaceIds') {
-          const list = Array.isArray(draft) ? draft : String(draft ?? '').split(/\r?\n/)
-          return { ok: true, value: list.map((entry) => String(entry).trim()).filter((entry) => entry !== '') }
-        }
         if (def.kind === 'bool') return { ok: true, value: draft === true }
         if (def.kind === 'number') {
           const text = String(draft).trim()
@@ -368,6 +359,102 @@ if (loader !== undefined) {
         text = text.replace(/\\/g, '/').replace(/\/+$/, '')
         if (/^[A-Za-z]:\//.test(text)) text = text.toLowerCase()
         return text
+      }
+
+      /** Unique workspace ids, preserving order and dropping blanks. */
+      function uniqueIds(entries) {
+        const seen = new Set()
+        const out = []
+        for (const entry of Array.isArray(entries) ? entries : []) {
+          const id = String(entry).trim()
+          if (id === '' || seen.has(id)) continue
+          seen.add(id)
+          out.push(id)
+        }
+        return out
+      }
+
+      /** Unique workspace paths (compared the way the Host stores them). */
+      function uniqueEntries(entries) {
+        const seen = new Set()
+        const out = []
+        for (const entry of Array.isArray(entries) ? entries : []) {
+          const text = String(entry).trim()
+          const key = normPath(text)
+          if (key === '' || seen.has(key)) continue
+          seen.add(key)
+          out.push(text)
+        }
+        return out
+      }
+
+      /** Draft value of the merged workspace list: selected ids + paths. */
+      function workspaceListDraft(values) {
+        return {
+          workspaceIds: uniqueIds(values?.workspaceIds),
+          workspaces: uniqueEntries(values?.workspaces),
+        }
+      }
+
+      /** One checkbox row per registered workspace, plus extras still in config. */
+      function workspaceListRows(workspaceSnap, draft) {
+        const registered = Array.isArray(workspaceSnap?.items) ? workspaceSnap.items : []
+        const ids = new Set(draft.workspaceIds)
+        const paths = new Set(draft.workspaces.map((entry) => normPath(entry)))
+        const registeredIds = new Set()
+        const registeredPaths = new Set()
+        const rows = []
+        for (const item of registered) {
+          const id = String(item.workspaceId ?? item.id ?? '')
+          const folders = (Array.isArray(item.folders) && item.folders.length > 0
+            ? item.folders
+            : (typeof item.path === 'string' && item.path !== '' ? [item.path] : [])).map((entry) => String(entry))
+          if (id !== '') registeredIds.add(id)
+          for (const folder of folders) registeredPaths.add(normPath(folder))
+          if (id === '' && folders.length === 0) continue
+          const key = 'ws:' + (id !== '' ? id : normPath(folders[0] ?? ''))
+          const checked = (id !== '' && ids.has(id)) || folders.some((folder) => paths.has(normPath(folder)))
+          rows.push({
+            kind: 'workspace',
+            key,
+            id,
+            title: item.title || item.path || id || folders[0],
+            folders,
+            checked,
+            extra: false,
+          })
+        }
+        for (const id of draft.workspaceIds) {
+          if (registeredIds.has(id)) continue
+          rows.push({ kind: 'id', key: 'id:' + id, id, title: id, folders: [], checked: true, extra: true })
+        }
+        for (const entry of draft.workspaces) {
+          const target = normPath(entry)
+          if (target === '' || registeredPaths.has(target)) continue
+          rows.push({ kind: 'path', key: 'path:' + target, path: entry, title: entry, folders: [], checked: true, extra: true })
+        }
+        return rows
+      }
+
+      /** Rebuild both config lists after toggling one row. */
+      function toggleWorkspaceList(rows, target, checked) {
+        const ids = []
+        const paths = []
+        for (const row of rows) {
+          if (row.kind === 'workspace') {
+            const on = row.key === target.key ? checked : row.checked
+            if (!on) continue
+            if (row.id !== '') ids.push(row.id)
+            for (const folder of row.folders) paths.push(folder)
+          } else if (row.kind === 'id') {
+            if (row.key === target.key && !checked) continue
+            ids.push(row.id)
+          } else {
+            if (row.key === target.key && !checked) continue
+            paths.push(row.path)
+          }
+        }
+        return { workspaceIds: uniqueIds(ids), workspaces: uniqueEntries(paths) }
       }
 
       function Page(props) {
@@ -401,7 +488,12 @@ if (loader !== undefined) {
             return next
           })
           try {
-            const ok = await props.unsetField(key)
+            const def = FIELD_BY_KEY[key]
+            const keys = def?.kind === 'workspaceList' ? ['workspaceIds', 'workspaces'] : [key]
+            let ok = true
+            for (const field of keys) {
+              if (!(await props.unsetField(field))) ok = false
+            }
             setNotice(ok ? { kind: 'saved' } : { kind: 'rejected' })
           } catch {
             setNotice({ kind: 'failed' })
@@ -412,6 +504,12 @@ if (loader !== undefined) {
           for (const key of dirtyKeys) {
             const def = FIELD_BY_KEY[key]
             if (def === undefined) continue
+            if (def.kind === 'workspaceList') {
+              const draft = workspaceListDraft(edits[key])
+              ops.push({ op: 'set', path: ['workspaceIds'], value: draft.workspaceIds })
+              ops.push({ op: 'set', path: ['workspaces'], value: draft.workspaces })
+              continue
+            }
             const parsed = fromDraft(def, edits[key])
             if (!parsed.ok) {
               setNotice({ kind: 'invalid', field: key })
@@ -439,96 +537,42 @@ if (loader !== undefined) {
         const renderField = (def) => {
           const id = `ow-field-${def.key}`
           const hasEdit = Object.prototype.hasOwnProperty.call(edits, def.key)
-          const current = hasEdit ? edits[def.key] : toDraft(def, values[def.key])
+          const current = hasEdit
+            ? edits[def.key]
+            : def.kind === 'workspaceList' ? workspaceListDraft(values) : toDraft(def, values[def.key])
           const label = h('label', { className: 'ow-label', htmlFor: id }, t(`f.${def.key}`))
           const hintKey = `f.${def.key}.hint`
           const hintText = t(hintKey)
           const hint = hintText !== hintKey ? h('div', { className: 'ow-hint' }, hintText) : null
-          const overridden = Object.prototype.hasOwnProperty.call(user, def.key)
+          const overridden = def.kind === 'workspaceList'
+            ? (Object.prototype.hasOwnProperty.call(user, 'workspaceIds') || Object.prototype.hasOwnProperty.call(user, 'workspaces'))
+            : Object.prototype.hasOwnProperty.call(user, def.key)
           const resetBtn = overridden && writable ? h('button', { type: 'button', className: 'ow-reset', onClick: () => { void resetField(def.key) } }, t('reset')) : null
           const invalid = notice?.kind === 'invalid' && notice.field === def.key
           const invalidNote = invalid ? h('div', { className: 'ow-hint', style: { color: 'var(--dsw-alias-state-error-primary)' } }, t('invalid')) : null
 
-          if (def.key === 'workspaces') {
-            const currentList = Array.isArray(hasEdit ? edits.workspaces : values.workspaces)
-              ? (hasEdit ? edits.workspaces : values.workspaces)
-              : []
-            const registered = Array.isArray(workspaceSnap?.items) ? workspaceSnap.items : []
-            const registeredPaths = new Set(registered.map((item) => normPath(item.path)))
-            // Keep configured paths that are not in DSH's registered list visible
-            // and removable, instead of silently dropping them on the next save.
-            const extras = currentList.filter((p) => !registeredPaths.has(normPath(p)))
-            const rows = registered.map((item) => ({
-              path: item.path,
-              title: item.title || item.path,
-              checked: currentList.some((p) => normPath(p) === normPath(item.path)),
-            })).concat(extras.map((p) => ({
-              path: p,
-              title: p,
-              checked: true,
-              extra: true,
-            })))
-            const toggle = (path, checked) => {
-              const target = normPath(path)
-              const next = checked
-                ? [...currentList.filter((p) => normPath(p) !== target), path]
-                : currentList.filter((p) => normPath(p) !== target)
-              setEdit('workspaces', next)
+          if (def.kind === 'workspaceList') {
+            const draft = workspaceListDraft(current)
+            const rows = workspaceListRows(workspaceSnap, draft)
+            const toggle = (row, checked) => {
+              setEdit('workspaceList', toggleWorkspaceList(rows, row, checked))
             }
-            const emptyText = workspaceSnap?.phase === 'pending' ? t('f.workspaces.loading') : t('f.workspaces.noList')
+            const emptyText = workspaceSnap?.phase === 'pending' ? t('f.workspaceList.loading') : t('f.workspaceList.noList')
             return h('div', { className: 'ow-row', key: def.key },
               h('div', { className: 'ow-row-head' }, label, resetBtn),
               rows.length === 0 ? h('div', { className: 'ow-hint' }, emptyText) : null,
               h('div', { className: 'ow-workspace-list' }, rows.map((row) => {
-                const rowId = `${id}-${normPath(row.path).replace(/[^a-zA-Z0-9]+/g, '-')}`
-                return h('label', { className: 'ow-workspace', key: row.path, htmlFor: rowId },
+                const rowId = `${id}-${row.key.replace(/[^a-zA-Z0-9]+/g, '-')}`
+                return h('label', { className: 'ow-workspace', key: row.key, htmlFor: rowId },
                   h('input', {
                     id: rowId, type: 'checkbox', checked: row.checked, disabled: !writable,
-                    onChange: (e) => { toggle(row.path, e.target.checked) },
+                    onChange: (e) => { toggle(row, e.target.checked) },
                   }),
                   h('span', { className: 'ow-workspace-main' },
                     h('span', { className: 'ow-workspace-title' }, row.title),
-                    h('span', { className: 'ow-workspace-path' }, row.path)))
-              })),
-              hint, invalidNote)
-          }
-
-          if (def.key === 'workspaceIds') {
-            const currentList = Array.isArray(hasEdit ? edits.workspaceIds : values.workspaceIds)
-              ? (hasEdit ? edits.workspaceIds : values.workspaceIds)
-              : []
-            const registered = Array.isArray(workspaceSnap?.items) ? workspaceSnap.items : []
-            const idOf = (item) => String(item.workspaceId ?? item.id ?? item.path ?? '')
-            const registeredIds = new Set(registered.map(idOf).filter((id) => id !== ''))
-            const extras = currentList.filter((id) => !registeredIds.has(String(id)))
-            const rows = registered.filter((item) => idOf(item) !== '').map((item) => ({
-              id: idOf(item),
-              title: item.title || item.path || idOf(item),
-              folders: Array.isArray(item.folders) ? item.folders : (item.path ? [item.path] : []),
-              checked: currentList.includes(idOf(item)),
-            })).concat(extras.map((id) => ({ id: String(id), title: String(id), folders: [], checked: true, extra: true })))
-            const toggle = (id, checked) => {
-              const next = checked
-                ? [...currentList.filter((entry) => entry !== id), id]
-                : currentList.filter((entry) => entry !== id)
-              setEdit('workspaceIds', next)
-            }
-            const emptyText = workspaceSnap?.phase === 'pending' ? t('f.workspaceIds.loading') : t('f.workspaceIds.noList')
-            return h('div', { className: 'ow-row', key: def.key },
-              h('div', { className: 'ow-row-head' }, label, resetBtn),
-              rows.length === 0 ? h('div', { className: 'ow-hint' }, emptyText) : null,
-              h('div', { className: 'ow-workspace-list' }, rows.map((row) => {
-                const rowId = `${id}-${row.id.replace(/[^a-zA-Z0-9]+/g, '-')}`
-                return h('label', { className: 'ow-workspace', key: row.id, htmlFor: rowId },
-                  h('input', {
-                    id: rowId, type: 'checkbox', checked: row.checked, disabled: !writable,
-                    onChange: (e) => { toggle(row.id, e.target.checked) },
-                  }),
-                  h('span', { className: 'ow-workspace-main' },
-                    h('span', { className: 'ow-workspace-title' }, row.title),
-                    h('span', { className: 'ow-workspace-path' }, row.id),
                     row.folders.length > 0 ? h('span', { className: 'ow-workspace-path' }, row.folders.join(' · ')) : null,
-                    h('span', { className: 'ow-workspace-path' }, `$DSH_HOME/data/dsh-openwolf/workspaces/${row.id}/`)))
+                    row.kind === 'workspace' && row.id !== '' ? h('span', { className: 'ow-workspace-path' }, `id: ${row.id}`) : null,
+                    row.extra ? h('span', { className: 'ow-workspace-path' }, t('f.workspaceList.extra')) : null))
               })),
               hint, invalidNote)
           }
