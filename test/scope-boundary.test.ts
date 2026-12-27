@@ -193,13 +193,15 @@ test('watcher refreshes the parent map when a nested marker appears and disappea
     assert.equal(bounded.value?.totalFiles, 1)
     assert.match(String(bounded.value?.map ?? ''), /Nested scopes excluded: sub \(\.dshwolf\)/)
 
-    await rm(join(root, 'sub', '.dshwolf'), { recursive: true, force: true })
+    await rm(join(root, 'sub', '.dshwolf'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     await waitFor(async () => ((await brain.readScanState()).scopes ?? []).length === 0)
     const reopened = await call(tools, 'wolf_map', {}, agent)
     assert.equal(reopened.value?.totalFiles, 2)
   } finally {
     // Close the chokidar watcher so the test process can exit.
     await dispose?.().catch(() => {})
-    await rm(root, { recursive: true, force: true })
+    // A debounced refresh may still be writing scan state right after
+    // dispose(); retry ENOTEMPTY instead of flaking the suite.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
