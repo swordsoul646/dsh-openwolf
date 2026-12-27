@@ -23,7 +23,7 @@
 
 > **DeepSeek Harness `^0.4.0-alpha.2`**（`engines.dsh`）· **Node.js `>= 20.19.0`**（`engines.node`）· Windows / macOS / Linux
 
-- 已在 DSH `0.4.0-alpha.2` 上验证加载（`wolf_*` 工具与内置技能均正常注册）。
+- 已在 DSH `0.4.0-rc.1` 上验证加载（`wolf_*` 工具、内置技能、`/wolf-cli` 命令卡片与设置表单均正常注册；兼容范围 `^0.4.0-alpha.2` 仍接受 0.4.0 预发布线）。
 - **支持门槛从 DSH `0.4.0-alpha.2` 开始。** 工作区级总记忆依赖 alpha.2 才提供的多目录 `workspaceRegistry` 资源 API；0.4.0-alpha.1 及更早宿主（包括 0.3.0-rc.5 与 0.3.x）会被 DSH 按 `engines.dsh` 拒绝加载，本包不维护旧版本兼容分支。
 - 运行时宿主包（`peerDependencies`）：`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-skill`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-session` 均 `>= 0.1.0-rc.6`，`@deepseek-ai/cordis` `^4.0.1`，`@deepseek-ai/schemastery` `>= 3.20.0 < 4`。
 - 宿主版本以 `package.json` 的 `engines.dsh` 与 `peerDependencies` 为准——插件市场按它们判定兼容性。`@deepseek-ai/dsh-session` 列为 peer，是因为会话格式代际（`SESSION_FORMAT_VERSION`）由它持有：宿主换格式这类破坏必须能在声明层面被发现。

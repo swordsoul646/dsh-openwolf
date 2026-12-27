@@ -23,7 +23,7 @@
 
 > **DeepSeek Harness `^0.4.0-alpha.2`** (`engines.dsh`) · **Node.js `>= 20.19.0`** (`engines.node`) · Windows / macOS / Linux
 
-- Verified to load on DSH `0.4.0-alpha.2` (the `wolf_*` tools and bundled skills register).
+- Verified to load on DSH `0.4.0-rc.1` (the `wolf_*` tools, bundled skills, `/wolf-cli` command card, and settings form register; the `^0.4.0-alpha.2` range still accepts the 0.4.0 prerelease line).
 - **Support floor: DSH `0.4.0-alpha.2`.** Workspace-level total memory depends on the multi-directory `workspaceRegistry` resource API that arrives in alpha.2; hosts at 0.4.0-alpha.1 or earlier (including 0.3.0-rc.5 and 0.3.x) are refused by DSH per `engines.dsh`, and this package does not maintain an older-version compatibility branch.
 - Runtime host packages (`peerDependencies`): `@deepseek-ai/dsh-tools`, `@deepseek-ai/dsh-skill`, `@deepseek-ai/dsh-llm`, and `@deepseek-ai/dsh-session` at `>= 0.1.0-rc.6`; `@deepseek-ai/cordis` at `^4.0.1`; `@deepseek-ai/schemastery` at `>= 3.20.0 < 4`.
 - The host contract lives in `package.json` (`engines.dsh` + `peerDependencies`), which is what the plugin market reads to decide compatibility. `@deepseek-ai/dsh-session` is a peer because it owns the session-format generation (`SESSION_FORMAT_VERSION`): a host that changes the format must be visible in the declaration.

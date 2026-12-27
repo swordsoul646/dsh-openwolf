@@ -5,10 +5,10 @@
  *
  * - `.dshwolf/` brain directory per workspace (STATUS, cerebrum, memory, buglog,
  *   token ledger, session state) — see {@link module:dsh-openwolf/brain}.
- * - Progressive session digest injected on `agent/created` (DSH >= 0.4) or its
- *   older `agent/session-start` counterpart via `agent.inject()`: state-file
- *   index, filled STATUS, top rules, `always` files and the OPENWOLF.md
- *   operating protocol; compaction survival via the `compact` source.
+ * - Progressive session digest injected on `agent/created` (DSH >= 0.4, with
+ *   `source`) via `agent.inject()`: state-file index, filled STATUS, top rules,
+ *   `always` files and the OPENWOLF.md operating protocol; compaction survival
+ *   via the `compact` source.
  * - Read/write interception on `tools/post-execute`: anatomy hints, ranged-read
  *   awareness, duplicate-read warn/deny modes, per-session state, and single
  *   file index refresh. Bash output governance uses the pre-cache original.
@@ -663,9 +663,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   scheduleAutoRescan()
 
   // ── session digest injection ──────────────────────────────────────────
-  // DSH >= 0.4 publishes `agent/created` (serial and awaited, carrying `source`)
-  // and no longer emits `agent/session-start`; older releases only emit the
-  // latter. Digest each agent once, whichever event arrives first.
+  // DSH >= 0.4 publishes `agent/created` (serial and awaited, carrying `source`);
+  // digest each agent once.
   const digestedAgents = new WeakSet<object>()
   const injectSessionDigest = async (agent: Agent, source: SessionStartSource): Promise<void> => {
     if (digestedAgents.has(agent)) return
@@ -799,14 +798,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     }
   }
   ctx.on('agent/created', async (payload) => {
-    const created = payload as { agent: Agent; source?: SessionStartSource }
-    // Older DSH emits agent/created without a source and follows it with
-    // agent/session-start; let that event handle those releases.
-    if (created.source === undefined) return
+    const created = payload as { agent: Agent; source: SessionStartSource }
     await injectSessionDigest(created.agent, created.source)
-  })
-  ctx.on('agent/session-start', async ({ agent, source }) => {
-    await injectSessionDigest(agent, source)
   })
 
   // ── compaction snapshot + token ledger (session/event) ────────────────

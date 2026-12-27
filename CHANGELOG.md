@@ -5,6 +5,18 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.14.2] — 2026-12-27
+
+### Changed
+
+- **DSH 0.4.0-rc.1 compatibility verified.** README and README-en now record
+  verification on DSH `0.4.0-rc.1`; `engines.dsh` stays `^0.4.0-alpha.2`, which
+  accepts the 0.4.0 prerelease line.
+- **Dead `agent/session-start` listener removed.** DSH 0.4 emits
+  `agent/created` with `source` and no longer emits `agent/session-start`, so
+  the legacy listener and its `source === undefined` fallback are gone. The
+  session digest is injected on `agent/created` only.
+
 ## [0.14.1] — 2026-12-27
 
 ### Fixed
