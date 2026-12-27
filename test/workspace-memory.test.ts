@@ -10,7 +10,6 @@ import { CallId } from '@deepseek-ai/dsh-llm'
 import * as openwolf from '../src/index.ts'
 import { dshPath, resolveDshHome } from '../src/dsh-home.ts'
 import {
-  recordFolderScopes, readScopesDoc, readWorkspaceDoc, writeWorkspaceDoc,
   workspaceInfoForSession, workspaceInfoMatchingRoot, workspaceMemoryEnabled, workspaceMemoryPaths,
   type WorkspaceRegistryLike,
 } from '../src/workspace-memory.ts'
@@ -50,7 +49,7 @@ test('resolveDshHome honors DSH_HOME and dshPath uses the category/owner layout'
   }
 })
 
-test('workspace memory resolution, modes, paths and scope records', async () => {
+test('workspace memory resolution, modes, paths and snapshots', async () => {
   const root = await mkdtemp(join(tmpdir(), 'openwolf-ws-memory-'))
   const home = join(root, 'home')
   const a = join(root, 'a')
@@ -96,28 +95,6 @@ test('workspace memory resolution, modes, paths and scope records', async () => 
     assert.equal(paths.dataDir, join(resolve(home), 'data', 'dsh-openwolf', 'workspaces', 'ws-1'))
     assert.equal(paths.sessionsDir, join(resolve(home), 'state', 'dsh-openwolf', 'workspaces', 'ws-1', 'sessions'))
     assert.equal(paths.cacheDir, join(resolve(home), 'cache', 'dsh-openwolf', 'workspaces', 'ws-1'))
-
-    await recordFolderScopes(paths.dataDir, a, [{ path: 'sub', marker: '.dshwolf' }], [], '2026-01-01T00:00:00.000Z', 1)
-    let doc = await readScopesDoc(paths.dataDir)
-    assert.equal(doc.scopes.length, 1)
-    assert.equal(doc.scopes[0]?.path, 'sub')
-    assert.equal(doc.scopes[0]?.folder, a)
-    // Partial scan with an unreadable directory keeps the old record.
-    await recordFolderScopes(paths.dataDir, a, [], ['sub'], '2026-01-02T00:00:00.000Z', 2)
-    doc = await readScopesDoc(paths.dataDir)
-    assert.deepEqual(doc.scopes.map((scope) => [scope.path, scope.scanGeneration]), [['sub', 1]])
-    // A full scan confirms the current list and drops the old generation.
-    await recordFolderScopes(paths.dataDir, a, [{ path: 'sub', marker: '.dshwolf' }], [], '2026-01-03T00:00:00.000Z', 3)
-    doc = await readScopesDoc(paths.dataDir)
-    assert.deepEqual(doc.scopes.map((scope) => [scope.path, scope.scanGeneration]), [['sub', 3]])
-    // Removing the marker removes the record.
-    await recordFolderScopes(paths.dataDir, a, [], [], '2026-01-04T00:00:00.000Z', 4)
-    assert.equal((await readScopesDoc(paths.dataDir)).scopes.length, 0)
-
-    await writeWorkspaceDoc(paths.dataDir, info!)
-    const workspaceDoc = await readWorkspaceDoc(paths.dataDir)
-    assert.equal(workspaceDoc?.title, 'Multi')
-    assert.deepEqual(workspaceDoc?.folders, [a, b])
   } finally {
     env.restore()
     await rm(root, { recursive: true, force: true })
@@ -198,8 +175,8 @@ test('multi-folder workspace gets DSH-home total memory, digest and state', asyn
       const paths = workspaceMemoryPaths('ws-1')
       const totalStatus = await readFile(join(paths.dataDir, 'STATUS.md'), 'utf8')
       assert.match(totalStatus, /# STATUS/)
-      assert.equal((await readWorkspaceDoc(paths.dataDir))?.title, 'Multi')
-      await stat(join(paths.dataDir, 'scopes.json'))
+      // Total memory keeps only the minimal skeleton its tools/digest consume.
+      assert.deepEqual((await readdir(paths.dataDir)).sort(), ['STATUS.md', 'buglog.json', 'cerebrum.md', 'config.json'])
       // Session runtime state moved out of the folder brain.
       const sessionFiles = await readdir(paths.sessionsDir)
       assert.ok(sessionFiles.some((name) => name.endsWith('.json')))
@@ -208,12 +185,6 @@ test('multi-folder workspace gets DSH-home total memory, digest and state', asyn
       assert.notEqual(map.isError, true)
       assert.equal(map.value?.totalFiles, 1)
       assert.match(String(map.value?.map ?? ''), /Nested scopes excluded: sub \(\.dshwolf\)/)
-      const scopesDoc = await readScopesDoc(paths.dataDir)
-      assert.deepEqual(
-        scopesDoc.scopes.map((scope) => [scope.path, scope.marker, scope.folder]),
-        [['sub', '.dshwolf', a]],
-      )
-
       const written = await call(tools, 'wolf_status', {
         body: '# STATUS\n\n## 🚀 Next phase\nworkspace-level fact\n',
         target: 'workspace',

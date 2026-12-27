@@ -71,6 +71,48 @@ async function seedOldMemory(root: string): Promise<WolfBrain> {
   return brain
 }
 
+async function seedOldBugs(root: string): Promise<void> {
+  const brain = new WolfBrain(root, '.dshwolf')
+  await brain.ensure()
+  const bugs = Array.from({ length: 5 }, (_, i) => ({
+    id: `old-${i}`,
+    error_message: `old error ${i}`,
+    fix: 'fix',
+    at: '2020-01-01T00:00:00.000Z',
+  }))
+  await writeFile(join(root, '.dshwolf/buglog.json'), JSON.stringify({ version: 1, bugs }), 'utf8')
+}
+
+test('buglog auto-archive detects at session start and archives at the first turn end', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-buglog-lifecycle-'))
+  try {
+    await seedOldBugs(root)
+    const { app } = await mount(root, {
+      digestEnabled: false,
+      buglogAutoArchive: true,
+      buglogArchiveDays: 1,
+      buglogArchiveKeep: 2,
+    })
+    const agent = agentOf('bug-archive-agent', root)
+    await app.serial('agent/created', { agent, source: 'startup' })
+
+    const before = JSON.parse(await readFile(join(root, '.dshwolf/buglog.json'), 'utf8'))
+    assert.equal(before.bugs.length, 5)
+
+    app.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    await waitFor(async () => {
+      const live = JSON.parse(await readFile(join(root, '.dshwolf/buglog.json'), 'utf8'))
+      return live.archives !== undefined && live.archives.length === 1
+    })
+    const live = JSON.parse(await readFile(join(root, '.dshwolf/buglog.json'), 'utf8'))
+    assert.equal(live.bugs.length, 2)
+    assert.equal(live.archives[0].count, 3)
+    assert.equal((await readdir(join(root, '.dshwolf/archive'))).length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('memory auto-archive detects at session start and archives at the first turn end', async () => {
   const root = await mkdtemp(join(tmpdir(), 'openwolf-memory-lifecycle-'))
   try {

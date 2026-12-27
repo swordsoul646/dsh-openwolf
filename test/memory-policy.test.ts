@@ -26,14 +26,21 @@ test('approve mode asks with a localized display reason', () => {
   const gate = memoryWriteGate('approve', 'wolf_learn', { section: 'Conventions', entry: 'use tabs' })
   assert.equal(gate.kind, 'ask')
   if (gate.kind !== 'ask') return
-  assert.match(gate.reason, /cerebrum\.md §Conventions: use tabs/)
+  assert.match(gate.reason, /current scope: cerebrum\.md §Conventions: use tabs/)
   assert.match(gate.displayReason.en, /Record in project memory\?/)
   assert.match(gate.displayReason.zh, /写入项目记忆？/)
   assert.match(gate.displayReason.en, /use tabs/)
 
   const bug = memoryWriteGate('approve', 'wolf_bug', { error: 'boom', fix: 'fixed' })
   assert.equal(bug.kind, 'ask')
-  assert.match(bug.kind === 'ask' ? bug.reason : '', /buglog\.json: boom → fixed/)
+  assert.match(bug.kind === 'ask' ? bug.reason : '', /current scope: buglog\.json: boom → fixed/)
+
+  const workspaceBug = memoryWriteGate('approve', 'wolf_bug', { error: 'boom', fix: 'fixed', target: 'workspace' })
+  assert.equal(workspaceBug.kind, 'ask')
+  assert.match(
+    workspaceBug.kind === 'ask' ? workspaceBug.reason : '',
+    /workspace total memory: buglog\.json: boom → fixed/,
+  )
 })
 
 test('describeMemoryWrite clips long details and ignores non-writes', () => {
@@ -43,4 +50,8 @@ test('describeMemoryWrite clips long details and ignores non-writes', () => {
   assert.equal(describeMemoryWrite('wolf_learn', { entry: '' }), null)
   assert.equal(describeMemoryWrite('wolf_bug', { search: 'x' }), null)
   assert.equal(describeMemoryWrite('wolf_status', { body: 'x' }), null)
+  assert.match(
+    describeMemoryWrite('wolf_learn', { entry: 'x', target: 'workspace' }) ?? '',
+    /^workspace total memory: cerebrum\.md/,
+  )
 })

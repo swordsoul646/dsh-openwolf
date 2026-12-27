@@ -170,10 +170,20 @@ export interface BugRecord {
   at: string
 }
 
+/** One archived buglog batch recorded in the live buglog.json. */
+export interface BuglogArchiveRef {
+  /** Archive file path, relative to the brain root when it stays inside it. */
+  file: string
+  archivedAt: string
+  count: number
+}
+
 /** Buglog shape. */
 export interface Buglog {
   version: number
   bugs: BugRecord[]
+  /** Restore pointers, newest last. */
+  archives?: BuglogArchiveRef[]
 }
 
 /** Normalize a persisted buglog (object or bare array) into the canonical shape. */
@@ -196,7 +206,20 @@ export function normalizeBuglog(raw: unknown): Buglog {
       at: typeof item.at === 'string' && item.at !== '' ? item.at : new Date(0).toISOString(),
     })
   }
-  return { version, bugs }
+  const archives: BuglogArchiveRef[] = []
+  if (isRecord(raw) && Array.isArray(raw.archives)) {
+    for (const item of raw.archives) {
+      if (!isRecord(item)) continue
+      const file = typeof item.file === 'string' ? item.file : ''
+      if (file === '') continue
+      archives.push({
+        file,
+        archivedAt: typeof item.archivedAt === 'string' ? item.archivedAt : '',
+        count: typeof item.count === 'number' && Number.isFinite(item.count) ? item.count : 0,
+      })
+    }
+  }
+  return { version, bugs, ...(archives.length > 0 ? { archives } : {}) }
 }
 
 /** Sensitive file names/extensions that must never enter the index or logs. */
@@ -251,8 +274,10 @@ export class WolfBrain {
   /** Directory holding session runtime state (multi-folder workspace override). */
   readonly sessionsDir: string
   private readonly flatSessions: boolean
+  /** Total-memory brains only create the files their tools and digests consume. */
+  private readonly minimal: boolean
 
-  constructor(root: string, dirName = DEFAULT_BRAIN_DIR, options: { sessionsDir?: string } = {}) {
+  constructor(root: string, dirName = DEFAULT_BRAIN_DIR, options: { sessionsDir?: string; minimal?: boolean } = {}) {
     this.root = root
     this.dir = isAbsolute(dirName) ? dirName : join(root, dirName)
     this.sessionsDir = options.sessionsDir ?? join(this.dir, 'hooks')
@@ -260,6 +285,7 @@ export class WolfBrain {
     // path: per-session files live directly inside it, without a `hooks/` or a
     // second `sessions/` nesting.
     this.flatSessions = options.sessionsDir !== undefined
+    this.minimal = options.minimal === true
   }
 
   /** Create the brain directory and default files if missing (race-safe). */
@@ -274,9 +300,12 @@ export class WolfBrain {
       createdBrainDir = true
     }
     await mkdir(this.dir, { recursive: true })
-    await mkdir(this.sessionsDir, { recursive: true })
+    if (!this.minimal) await mkdir(this.sessionsDir, { recursive: true })
     await this.withLock(async () => {
-      for (const file of ['STATUS.md', 'cerebrum.md', 'memory.md', 'OPENWOLF.md']) {
+      const markdownFiles = this.minimal
+        ? ['STATUS.md', 'cerebrum.md']
+        : ['STATUS.md', 'cerebrum.md', 'memory.md', 'OPENWOLF.md']
+      for (const file of markdownFiles) {
         const p = join(this.dir, file)
         try {
           await stat(p)
@@ -284,19 +313,25 @@ export class WolfBrain {
           await this.writeText(p, this.defaultMarkdown(file))
         }
       }
-      for (const [file, data] of [
-        ['config.json', DEFAULT_CONFIG],
-        ['buglog.json', { version: 1, bugs: [] }],
-        ['token-ledger.json', { version: 1, lifetime: { total_sessions: 0 }, sessions: [] }],
-        ['cron-tasks.json', { version: 1, tasks: [] }],
-      ] as const) {
+      const jsonFiles: Array<[string, unknown]> = this.minimal
+        ? [
+            ['config.json', DEFAULT_CONFIG],
+            ['buglog.json', { version: 1, bugs: [] }],
+          ]
+        : [
+            ['config.json', DEFAULT_CONFIG],
+            ['buglog.json', { version: 1, bugs: [] }],
+            ['token-ledger.json', { version: 1, lifetime: { total_sessions: 0 }, sessions: [] }],
+            ['cron-tasks.json', { version: 1, tasks: [] }],
+          ]
+      for (const [file, data] of jsonFiles) {
         try {
           await stat(join(this.dir, file))
         } catch {
           await this.writeJSON(join(this.dir, file), data)
         }
       }
-      if (createdBrainDir) {
+      if (!this.minimal && createdBrainDir) {
         // Keep the lazily created brain out of git, the way upstream's init
         // generates a .gitignore. A user-owned .gitignore is never overwritten.
         try {
@@ -590,6 +625,47 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       // FTS is an optional accelerator; never let it break search.
     }
     return substringSearch()
+  }
+
+  /** Report whether stale bug records are eligible for archiving. */
+  async buglogArchiveDue(options: { days?: number; keepLatest?: number; now?: Date } = {}): Promise<{ due: boolean; total: number; archiveable: number }> {
+    const log = await this.readBuglog()
+    const plan = planBuglogArchive(log.bugs, {
+      days: options.days ?? 90,
+      keepLatest: options.keepLatest ?? 50,
+      now: options.now,
+    })
+    return { due: plan.archived.length > 0, total: log.bugs.length, archiveable: plan.archived.length }
+  }
+
+  /**
+   * Move stale bug records into `<brain>/archive/buglog-<timestamp>.json`
+   * and leave a restore pointer in `buglog.json`. The FTS cache is invalidated
+   * because the live buglog changed.
+   */
+  async archiveBuglog(options: { days?: number; keepLatest?: number; now?: Date } = {}): Promise<{ archived: number; kept: number; archive: string | null }> {
+    const days = options.days ?? 90
+    const keepLatest = options.keepLatest ?? 50
+    return this.withLock(async () => {
+      const log = await this.readBuglog()
+      const plan = planBuglogArchive(log.bugs, { days, keepLatest, now: options.now })
+      if (plan.archived.length === 0) return { archived: 0, kept: plan.kept.length, archive: null }
+      const archivedAt = (options.now ?? new Date()).toISOString()
+      const stamp = archivedAt.replace(/[:.]/g, '-')
+      const archivePath = join(this.dir, 'archive', `buglog-${stamp}.json`)
+      await mkdir(dirname(archivePath), { recursive: true })
+      const relativeArchive = relative(this.root, archivePath).replace(/\\/g, '/')
+      const archiveRel = relativeArchive.startsWith('..') || isAbsolute(relativeArchive) ? archivePath : relativeArchive
+      await this.writeJSON(archivePath, { version: 1, archivedAt, bugs: plan.archived })
+      const next: Buglog = {
+        version: log.version,
+        bugs: plan.kept,
+        archives: [...(log.archives ?? []), { file: archiveRel, archivedAt, count: plan.archived.length }],
+      }
+      await this.writeJSON(join(this.dir, 'buglog.json'), next)
+      await invalidateBuglogFts(join(this.dir, 'cache'))
+      return { archived: plan.archived.length, kept: plan.kept.length, archive: archiveRel }
+    })
   }
 
   // ── token ledger ──────────────────────────────────────────────────────
@@ -1162,6 +1238,37 @@ export function planStatusArchive(
     ...lines.slice(sectionEnd),
   ].join('\n')
   return { archived: archivedCount, kept: keepEntries, archivedText, nextText }
+}
+
+/** The kept/archived split computed from a buglog. */
+export interface BuglogArchivePlan {
+  kept: BugRecord[]
+  archived: BugRecord[]
+}
+
+/**
+ * Plan which bug records to archive (pure; no I/O).
+ *
+ * The newest `keepLatest` records always stay; among the rest, records older
+ * than `days` are archived. Timestamps come from each record's ISO `at` field.
+ */
+export function planBuglogArchive(
+  bugs: readonly BugRecord[],
+  options: { days: number; keepLatest: number; now?: Date },
+): BuglogArchivePlan {
+  const now = options.now ?? new Date()
+  const keepLatest = Math.max(0, Math.floor(options.keepLatest))
+  const cutoff = now.getTime() - options.days * 24 * 60 * 60 * 1000
+  const keepFrom = Math.max(0, bugs.length - keepLatest)
+  const kept: BugRecord[] = []
+  const archived: BugRecord[] = []
+  for (let i = 0; i < bugs.length; i++) {
+    const bug = bugs[i]!
+    const at = new Date(bug.at).getTime()
+    if (i >= keepFrom || !Number.isFinite(at) || at >= cutoff) kept.push(bug)
+    else archived.push(bug)
+  }
+  return { kept, archived }
 }
 
 /** SHA-256 hex of a string (content identity for anatomy absorption). */

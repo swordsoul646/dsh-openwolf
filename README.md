@@ -149,8 +149,8 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | 领域 | 内容 |
 |---|---|
 | 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
-| 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存、旧记忆自动归档（首轮对话开始检测/结束执行）、STATUS Done 自动归档（wolf_status 写入时）、cerebrum 超限提醒（摘要/wolf_report/status） |
-| CLI 命令 | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
+| 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存、旧记忆与旧 buglog 自动归档（首轮对话开始检测/结束执行）、STATUS Done 自动归档（wolf_status 写入时）、cerebrum 超限提醒（摘要/wolf_report/status） |
+| CLI 命令 | init · scan · scan --check · status · report · bug search · bug archive · cron · register · update · backups · restore · dashboard · daemon |
 | 斜杠命令（DSH 内） | `/wolf-cli <args>`：在会话工作区里直接运行 dshwolf CLI，输出只显示在界面、不进模型上下文 |
 | 仪表盘 | 实时本地面板：token、上下文健康、anatomy、活动、cron |
 
@@ -176,7 +176,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | `.gitignore` | 仅在首次创建 `.dshwolf/` 时生成，让 brain 默认保持未跟踪；之后用户修改或删除都不会被改回，团队共享时可直接改写/删除它 |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
-| `archive/` | `memory archive`、旧记忆自动归档、STATUS Done 归档移入的文件 |
+| `archive/` | `memory archive`、旧记忆/旧 buglog 自动归档、STATUS Done 归档移入的文件 |
 
 > **为什么用 `.dshwolf/` 而不是 `.wolf/`？** [openwolf](https://github.com/cytostack/openwolf)
 > 命令行工具（面向 Claude Code /
@@ -275,6 +275,7 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
 | `dshwolf bug search <term>` | 搜索 `.dshwolf/buglog.json` | 重新排查可能已修复的问题之前 |
+| `dshwolf bug archive [--days=N] [--keep=N] [dir]` | 把超过 N 天且超出最新 M 条的 bug 记录移入 `.dshwolf/archive/buglog-<timestamp>.json`，保留恢复指针（默认 90 天 / 50 条） | buglog 过长时 |
 | `dshwolf memory archive [--days=N] [--keep=N] [dir]` | 把超过 N 天的 memory 行移入 `.dshwolf/archive/`，保留最新 M 行（默认 20）并留下恢复指针 | 记忆日志过长时 |
 | `dshwolf memory add <section> <entry> [dir]` | 手动追加一条 cerebrum 记忆（`memoryWriteMode: manual` 时用） | 想自己决定记什么 |
 | `dshwolf memory bug <error> <fix> [--file=<path>] [dir]` | 手动追加一条 bug 修复记录 | 同上 |
@@ -325,6 +326,17 @@ cron 用的。
 `--help` / `--version` 外，命令遵循插件的工作区开关（`enabled` / `workspaceMode` /
 `workspaces` / `workspaceIds`）。
 
+`/wolf-cli` 还可以选择治理目标（独立 `dshwolf` 仍只按目录操作）：
+
+- 默认：当前会话 folder 的 `.dshwolf`。
+- `--workspace`：当前会话 workspace 的总记忆；`--workspace=<id>` 指定 workspace。
+  只支持 `status`、`memory add` / `memory bug`、`bug search` / `bug archive`；
+  `memory archive` 与 `scan` 等索引命令不适用于总记忆。
+- `--folder=<path>`：指定 folder 的 `.dshwolf`。
+- `--all`：按层遍历所有已启用 workspace 的 folder；加 `--workspace` 则遍历所有
+  已启用 workspace 的总记忆。两层要分别跑两条命令。多目标结果按
+  `## folder …` / `## workspace …` 分组，单个目标失败不会中断其余目标。
+
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、
 `dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。`wolf` 也可作为
@@ -345,10 +357,13 @@ cron 用的。
     workspaces: []            # 工作区根目录路径（回退用；设置页勾选时会自动写入，支持 ~ 与带引号粘贴）
     workspaceIds: []          # DSH 工作区 ID 列表（优先于路径列表；设置页勾选时与路径一起写入）
     workspaceMemory: auto     # auto（多文件夹时创建总记忆）| always | never
-    memoryWriteMode: auto     # auto | approve（写入前确认）| manual（仅手动）
+    memoryWriteMode: auto     # auto | approve（写入前确认）| manual（禁止 wolf_learn/wolf_bug 写 cerebrum/buglog）
     memoryAutoArchive: true   # 首轮对话结束自动归档旧 memory 行
     memoryArchiveDays: 30     # 归档阈值（天）
     memoryArchiveKeep: 20     # 至少保留最新行数
+    buglogAutoArchive: true   # 首轮对话结束自动归档旧 bug 记录
+    buglogArchiveDays: 90     # 归档阈值（天）
+    buglogArchiveKeep: 50     # 至少保留最新记录数
     statusAutoArchive: true   # STATUS 超预算时自动归档旧 Done
     statusArchiveKeep: 10     # 保留最新 Done 条数
     cerebrumWarnTokens: 2000  # cerebrum 超限提醒阈值（0=用工作区预算）
@@ -378,14 +393,15 @@ cron 用的。
 
 ### 记忆写入与自动归档
 
-- `memoryWriteMode` 控制模型能不能写长期记忆：
+- `memoryWriteMode` 控制模型能不能写长期记忆（只作用于 `wolf_learn` / `wolf_bug` 的 cerebrum/buglog 写入）：
   - `auto`（默认）：模型可随时调用 `wolf_learn` / `wolf_bug` 写入。
-  - `approve`：每次写入前弹出 DSH 原生审批，由你确认或拒绝。
-  - `manual`：禁止模型写入；由你用 `/wolf-cli memory add <section> <entry>`、`/wolf-cli memory bug <error> <fix>`，或直接编辑 `.dshwolf/cerebrum.md` / `buglog.json` 记录。`wolf_bug` 的搜索仍然可用。
+  - `approve`：每次写入前弹出 DSH 原生审批，由你确认或拒绝；提示会显示写的是当前 scope 还是工作区总记忆。
+  - `manual`：禁止模型调用 `wolf_learn` / `wolf_bug` 写 cerebrum/buglog；由你用 `/wolf-cli memory add <section> <entry>`、`/wolf-cli memory bug <error> <fix>`，或直接编辑 `.dshwolf/cerebrum.md` / `buglog.json` 记录。`wolf_bug` 搜索、`wolf_status` 的 STATUS 交接写入、写文件时的自动动作日志都不受该开关限制；直接编辑文件也无法被插件阻止。
 - `memoryAutoArchive`（默认开启）只归档 `memory.md` 的旧动作行：首轮对话开始时只做一次无输出的到期检测，首轮对话结束时执行；把超过 `memoryArchiveDays`（默认 30）天的行移入 `.dshwolf/archive/`，始终保留最新 `memoryArchiveKeep`（默认 20）行，并在 `memory.md` 留恢复指针。如果首轮对话没有正常结束（例如异常退出），下次会话的首轮对话结束时会重试。
 - `statusAutoArchive`（默认开启）：`STATUS.md` 超过 `state_budgets['STATUS.md']`（默认 1000 tokens）时，在下一次 `wolf_status` 写入后把超出 `statusArchiveKeep`（默认 10）的旧 `## ✅ Done` 条目移入 `.dshwolf/archive/STATUS-<timestamp>.md`，保留最新 N 条与恢复指针；`## 🚀 Next phase` 和 `## 🧭 Notes` 不动。
 - cerebrum 大小检查（静态）：阈值是插件设置 `cerebrumWarnTokens`（默认 2000 tokens；0 = 回退到 `.dshwolf/config.json` 的 `state_budgets['cerebrum.md']`）。超限时新会话摘要加 `## Memory pressure` 提醒模型让你压缩；`wolf_report` 和 `wolf_learn` 使用同一阈值并提示。只提醒，不自动裁剪/改写，压缩交给模型在会话中处理。`/wolf-cli status` 也按当前生效阈值显示 cerebrum 大小（独立运行 `dshwolf status` 仍按工作区 `state_budgets`）。
-- `cerebrum.md` / `buglog.json` 目前没有自动裁剪；超限只提醒，压缩交给模型在会话中处理。
+- `buglog.json` 自动归档（`buglogAutoArchive` 默认开启）：与 memory 一样在首轮对话开始检测、首轮结束时执行；把超过 `buglogArchiveDays`（默认 90）天且超出最新 `buglogArchiveKeep`（默认 50）条的记录原样移入 `.dshwolf/archive/buglog-<timestamp>.json`，在 `buglog.json` 顶层留下 `archives` 恢复指针；归档后 FTS 索引失效，搜索只覆盖 live 记录。也可用 `dshwolf bug archive [--days=N] [--keep=N]` 手动触发。
+- `cerebrum.md` 目前没有自动裁剪；超限只提醒，压缩交给模型在会话中处理。
 
 ### 工作区生效范围
 
@@ -426,8 +442,10 @@ cron 用的。
 - `workspaceMemory: auto`（默认）：工作区环境包含两个及以上文件夹时创建；`always`：
   始终创建；`never`：关闭。
 - 位置：`$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/`（`STATUS.md`、
-  `cerebrum.md`、`memory.md`、`buglog.json`、`scopes.json`、`workspace.json` 等，只放跨
-  scope 的内容）；会话运行时状态在
+  `cerebrum.md`、`buglog.json`、`config.json`；总记忆只创建实际使用的文件，
+  不生成 `memory.md` / `OPENWOLF.md` / `cron-tasks.json` / `workspace.json`。其中
+  `STATUS.md` / `cerebrum.md` / `buglog.json` **仅收录与跨文件夹相关的内容**，
+  单个 folder 的细节留在该 folder 的 `.dshwolf/`）；会话运行时状态在
   `$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`；可重建缓存（如
   buglog FTS）在 `$DSH_HOME/cache/dsh-openwolf/workspaces/<workspaceId>/`。
 - 会话启动时注入工作区总记忆摘要，再注入当前 scope 的局部摘要；不会默认注入其他

@@ -142,6 +142,7 @@ const USAGE = `usage: dshwolf <command> [args]
 
   Memory & bugs
     dshwolf bug search <term>     search the buglog
+    dshwolf bug archive [--days=N] [--keep=N] [dir]  archive old buglog records with a restore pointer
     dshwolf memory archive [--days=N] [--keep=N] [dir]  archive old memory rows with a restore pointer
     dshwolf memory add <section> <entry> [dir]  record a cerebrum entry manually
     dshwolf memory bug <error> <fix> [--file=<path>] [dir]  record a bug manually
@@ -236,9 +237,13 @@ const HELP_MAP = `usage: dshwolf map [--focus=<terms>] [--budget=N] [--dir=<dir>
   optional focus terms (default budget: 800 tokens).`
 
 const HELP_BUG = `usage: dshwolf bug search <term>
+       dshwolf bug archive [--days=N] [--keep=N] [--json] [dir]
 
-  Search .dshwolf/buglog.json for matching entries (prevents re-debugging
-  already-fixed issues). Use --dir= for a specific workspace.`
+  search   Search .dshwolf/buglog.json for matching entries (prevents re-debugging
+           already-fixed issues). Use --dir= for a specific workspace.
+  archive  Move bug records older than N days (default 90) into
+           .dshwolf/archive/buglog-<timestamp>.json, always keeping the latest
+           M records (default 50). The live buglog.json keeps a restore pointer.`
 
 const HELP_HARNESS = `usage: dshwolf harness status [profile ...] [--json]
        dshwolf harness clean [profile ...] [--write] [--json]
@@ -602,6 +607,7 @@ function diagnosisLines(diagnosis) {
 export async function main(argv = [], io = { out: console.log, err: console.error }, options = {}) {
   const [cmd, ...rest] = argv
   const cwd = options.cwd ?? process.cwd()
+  const workspaceMode = typeof options.workspaceDataDir === 'string' && options.workspaceDataDir !== ''
 
   // Global flags (OpenWolf-style: help/version work anywhere).
   if (cmd === '-h' || cmd === '--help' || (cmd === undefined && argv.length === 0)) {
@@ -613,10 +619,25 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
     return 0
   }
 
-  const dir = resolveDir(rest, cwd)
+  if (workspaceMode) {
+    const allowed = cmd === 'status'
+      || cmd === 'bug'
+      || (cmd === 'memory' && rest[0] !== 'archive')
+    if (!allowed) {
+      io.err('--workspace is only supported for status, bug search/archive, memory add and memory bug')
+      return 2
+    }
+  }
+  const dir = workspaceMode
+    ? (typeof options.workspaceRoot === 'string' && options.workspaceRoot !== '' ? options.workspaceRoot : cwd)
+    : resolveDir(rest, cwd)
   // `init` is the only command allowed to create a workspace directory.
   if (EXISTING_DIR_COMMANDS.has(cmd) && !(await requireExistingDir(dir, io))) return 1
-  const brain = new WolfBrain(dir, '.dshwolf')
+  const brain = new WolfBrain(
+    dir,
+    workspaceMode ? options.workspaceDataDir : '.dshwolf',
+    workspaceMode ? { minimal: true } : {},
+  )
 
   switch (cmd) {
     case 'init': {
@@ -753,6 +774,25 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         ? options.cerebrumWarnTokens
         : await brain.stateBudgetTokens('cerebrum.md')
       const cerebrum = cerebrumSizeStatus(await brain.readCerebrum(), cerebrumBudget)
+      if (workspaceMode) {
+        if (rest.includes('--json')) {
+          io.out(JSON.stringify({
+            dir, brainDir: brain.dir, scope: 'workspace',
+            bugs: buglog.bugs.length,
+            cerebrumTokens: cerebrum.tokens, cerebrumBudget: cerebrum.budget, cerebrumOverBudget: cerebrum.overBudget,
+          }))
+          return 0
+        }
+        io.out(
+          [
+            `brain: ${brain.dir}`,
+            'scope: workspace total memory (cross-folder facts only)',
+            `buglog: ${buglog.bugs.length} bugs`,
+            `cerebrum: ~${cerebrum.tokens} tokens (budget ${cerebrum.budget})${cerebrum.overBudget ? ' — over budget; consider compressing duplicate/outdated entries' : ''}`,
+          ].join('\n'),
+        )
+        return 0
+      }
       if (rest.includes('--json')) {
         io.out(JSON.stringify({
           dir, digestBudget: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
@@ -891,9 +931,14 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         // `<section> <entry> [dir]` or `<error> <fix> [dir]`; `--dir=` wins,
         // and a third positional is the target directory.
         const positional = rest.slice(1).filter((a) => !a.startsWith('-'))
-        const targetDir = resolve(cwd, flag(rest, 'dir', positional.length >= 3 ? resolve(cwd, positional[2]) : cwd))
-        if (!(await requireExistingDir(targetDir, io))) return 1
-        const manualBrain = new WolfBrain(targetDir, '.dshwolf')
+        let manualBrain
+        if (workspaceMode) {
+          manualBrain = brain
+        } else {
+          const targetDir = resolve(cwd, flag(rest, 'dir', positional.length >= 3 ? resolve(cwd, positional[2]) : cwd))
+          if (!(await requireExistingDir(targetDir, io))) return 1
+          manualBrain = new WolfBrain(targetDir, '.dshwolf')
+        }
         if (sub === 'add') {
           const [section, entry] = positional
           if (section === undefined || entry === undefined) {
@@ -1027,18 +1072,49 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       return 0
     }
     case 'bug': {
-      if (rest.includes('--help') || rest.includes('-h') || rest[0] === undefined) {
+      const sub = rest[0]
+      if (rest.includes('--help') || rest.includes('-h') || sub === undefined) {
         io.out(HELP_BUG)
         return 0
       }
-      if (rest[0] !== 'search' || rest[1] === undefined) {
+      if (sub === 'archive') {
+        const rawDays = flag(rest, 'days', '90')
+        const days = Number(rawDays)
+        if (!Number.isFinite(days) || days <= 0) {
+          io.err('invalid --days value')
+          return 2
+        }
+        const rawKeep = flag(rest, 'keep', '50')
+        const keepLatest = Number(rawKeep)
+        if (!Number.isInteger(keepLatest) || keepLatest < 0) {
+          io.err('invalid --keep value')
+          return 2
+        }
+        if (!(await requireExistingDir(dir, io))) return 1
+        await brain.ensure()
+        const result = await brain.archiveBuglog({ days, keepLatest })
+        if (rest.includes('--json')) {
+          io.out(JSON.stringify({ archived: result.archived, kept: result.kept, archive: result.archive }))
+        } else if (result.archived === 0) {
+          io.out(`no bug records older than ${days} days (latest ${keepLatest} records are always preserved)`)
+        } else {
+          io.out(`archived ${result.archived} bug record(s) → ${result.archive} (kept ${result.kept})`)
+        }
+        return 0
+      }
+      if (sub !== 'search' || rest[1] === undefined) {
         io.err(HELP_BUG)
         return 2
       }
-      // bug search has no positional dir (free-text terms); use --dir= or cwd.
-      const searchDir = resolve(cwd, flag(rest, 'dir', cwd))
-      if (!(await requireExistingDir(searchDir, io))) return 1
-      const searchBrain = new WolfBrain(searchDir, '.dshwolf')
+      let searchBrain
+      if (workspaceMode) {
+        searchBrain = brain
+      } else {
+        // bug search has no positional dir (free-text terms); use --dir= or cwd.
+        const searchDir = resolve(cwd, flag(rest, 'dir', cwd))
+        if (!(await requireExistingDir(searchDir, io))) return 1
+        searchBrain = new WolfBrain(searchDir, '.dshwolf')
+      }
       await searchBrain.ensure()
       const term = rest.slice(1).filter((a) => !a.startsWith('-')).join(' ')
       const hits = await searchBrain.searchBugs(term)

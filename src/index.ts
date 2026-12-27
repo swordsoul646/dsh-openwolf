@@ -48,14 +48,19 @@ import { applyImportGraph } from './query.ts'
 import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
 import { parseCron } from './cron.ts'
-import { registerWolfCliCommand, type WolfCliCommandsService } from './cli-command.ts'
+import {
+  registerWolfCliCommand,
+  type WolfCliCommandsService,
+  type WolfCliWorkspaceResolution,
+  type WolfCliWorkspaceTarget,
+} from './cli-command.ts'
 import { memoryWriteGate, type MemoryWriteMode } from './memory-policy.ts'
 import type { CodeMap, FileEntry, ScanOptions, ScopeBoundary, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 import {
-  ensureScopesDoc, recordFolderScopes, readScopesDoc, resolveWorkspaceInfo, workspaceMemoryEnabled,
-  workspaceMemoryPaths, writeWorkspaceDoc,
-  type WorkspaceMemoryInfo, type WorkspaceMemoryMode, type WorkspaceRegistryLike,
+  resolveWorkspaceInfo, workspaceInfoFrom, workspaceMemoryEnabled,
+  workspaceMemoryPaths,
+  type WorkspaceLike, type WorkspaceMemoryInfo, type WorkspaceMemoryMode, type WorkspaceRegistryLike,
 } from './workspace-memory.ts'
 
 /** Plugin display name used in diagnostics. */
@@ -160,6 +165,12 @@ export interface Config {
   memoryArchiveDays: number
   /** Always keep at least this many most recent memory rows. */
   memoryArchiveKeep: number
+  /** Auto-archive stale bug records at the end of the first turn. */
+  buglogAutoArchive: boolean
+  /** Archive bug records older than this many days. */
+  buglogArchiveDays: number
+  /** Always keep at least this many most recent bug records. */
+  buglogArchiveKeep: number
 }
 
 /**
@@ -207,10 +218,13 @@ export const Config: Schema<any, any> = Schema.object({
   workspaces: Schema.array(String).default([]).description('Workspace root paths used by workspaceMode (one path per entry; ~ is expanded).').volatile(),
   workspaceIds: Schema.array(String).default([]).description('DSH workspace ids used by workspaceMode (preferred over workspace paths when the session resolves to a workspace).').volatile(),
   workspaceMemory: Schema.union(['auto', 'always', 'never']).default('auto').description('Workspace-level total memory: auto (created when the workspace environment has two or more folders), always, or never.').volatile(),
-  memoryWriteMode: Schema.union(['auto', 'approve', 'manual']).default('auto').description('Memory write mode: auto (model may write), approve (ask before each write), manual (model cannot write; user records via CLI or file edits).').volatile(),
+  memoryWriteMode: Schema.union(['auto', 'approve', 'manual']).default('auto').description('Long-term memory write mode for wolf_learn/wolf_bug: auto (model may write), approve (ask before each write; shows the scope/workspace target), manual (model may not write cerebrum/buglog; wolf_status, automatic action logging and direct file edits are unaffected).').volatile(),
   memoryAutoArchive: Schema.boolean().default(true).description('Archive stale memory.md rows at the end of the first turn.').volatile(),
   memoryArchiveDays: Schema.number().min(1).max(3650).default(30).description('Archive memory rows older than this many days.').volatile(),
   memoryArchiveKeep: Schema.number().min(0).max(1000).default(20).description('Always keep at least this many most recent memory rows.').volatile(),
+  buglogAutoArchive: Schema.boolean().default(true).description('Archive stale buglog records at the end of the first turn.').volatile(),
+  buglogArchiveDays: Schema.number().min(1).max(3650).default(90).description('Archive bug records older than this many days.').volatile(),
+  buglogArchiveKeep: Schema.number().min(0).max(1000).default(50).description('Always keep at least this many most recent bug records.').volatile(),
 })
 
 /** A volatile config field as the loader hands it to `apply`. */
@@ -351,6 +365,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const toolCallCounts = new Map<string, number>()
   const selfReadWarned = new Map<string, Set<string>>()
   const memoryArchivePending = new Map<string, string>()
+  const buglogArchivePending = new Map<string, { root: string; scope: boolean; workspace: boolean }>()
   const optsOf = (): ScanOptions => scanOptionsOf(config)
 
   // The plugin ships its own settings page (lib/client.js). Tell dsh-settings
@@ -394,6 +409,42 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     return info
   }
 
+  /** Workspace targets for `/wolf-cli --workspace` / `--all`. */
+  const resolveWolfCliWorkspaces = async (sessionId: string, cwd: string): Promise<WolfCliWorkspaceResolution> => {
+    const toTarget = (info: WorkspaceMemoryInfo): WolfCliWorkspaceTarget => {
+      const root = info.mainDirectory || info.folders[0] || ''
+      return {
+        id: info.id,
+        title: info.title,
+        root,
+        folders: info.folders,
+        dataDir: workspaceMemoryPaths(info.id).dataDir,
+        totalMemoryActive: workspaceMemoryEnabled(config.workspaceMemory, info),
+      }
+    }
+    const currentInfo = await workspaceInfoOf(cwd, sessionId)
+    const currentRoot = currentInfo === undefined ? '' : (currentInfo.mainDirectory || currentInfo.folders[0] || '')
+    const current = currentInfo !== undefined && currentRoot !== '' && workspaceEnabled(currentRoot, currentInfo.id)
+      ? toTarget(currentInfo)
+      : undefined
+    const registry = registryOf()
+    let workspaces: WorkspaceLike[] = []
+    try {
+      workspaces = registry?.list?.() ?? []
+    } catch {
+      workspaces = []
+    }
+    const all: WolfCliWorkspaceTarget[] = []
+    for (const workspace of workspaces) {
+      const info = workspaceInfoFrom(registry, workspace)
+      if (info === undefined) continue
+      const root = info.mainDirectory || info.folders[0] || ''
+      if (root === '' || !workspaceEnabled(root, info.id)) continue
+      all.push(toTarget(info))
+    }
+    return { ...(current !== undefined ? { current } : {}), all }
+  }
+
   /** The workspace-level total brain, when multi-folder memory is active. */
   const totalBrainOf = async (info: WorkspaceMemoryInfo | undefined): Promise<WolfBrain | null> => {
     if (info === undefined || !config.brainEnabled) return null
@@ -403,10 +454,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     let brain = workspaceBrains.get(info.id)
     if (brain === undefined) {
       const paths = workspaceMemoryPaths(info.id)
-      brain = new WolfBrain(scopeRoot, paths.dataDir)
+      brain = new WolfBrain(scopeRoot, paths.dataDir, { minimal: true })
       await brain.ensure()
-      await writeWorkspaceDoc(paths.dataDir, info)
-      await ensureScopesDoc(paths.dataDir)
       workspaceBrains.set(info.id, brain)
     }
     return brain
@@ -417,24 +466,13 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     const nextPhase = extractSection(await brain.readStatus(), /^## 🚀 Next phase/).trim()
     const rules = extractTopRules(await brain.readCerebrum(), 3)
     const buglog = await brain.readBuglog()
-    let scopesText = ''
-    try {
-      const scopesDoc = await readScopesDoc(workspaceMemoryPaths(info.id).dataDir)
-      if (scopesDoc.scopes.length > 0) {
-        scopesText = scopesDoc.scopes
-          .map((scope) => `${scope.path} (${scope.marker})${scope.folder !== undefined ? ` in ${scope.folder}` : ''}`)
-          .join(', ')
-      }
-    } catch {
-      // scopes index is optional
-    }
     const lines = [
       '## Workspace memory (multi-folder)',
       `Workspace: ${info.title} (${info.id})`,
       `Folders: ${info.folders.join(', ')}`,
       `Current folder: ${currentRoot}`,
+      'Scope: cross-folder facts only — per-folder details stay in each folder\'s .dshwolf/.',
     ]
-    if (scopesText !== '') lines.push(`Nested scopes: ${scopesText}`)
     if (nextPhase !== '') lines.push(nextPhase.slice(0, 800))
     if (rules.length > 0) lines.push(`Do-Not-Repeat: ${rules.join(' | ').slice(0, 800)}`)
     if (buglog.bugs.length > 0) {
@@ -491,22 +529,6 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       await brain.syncAnatomy(map)
       // Persist the durable per-file index for incremental restarts (B1).
       await brain.writeAnatomyIndex(map)
-    }
-    // Keep the workspace-level scope index and folder snapshot in sync when a
-    // multi-folder workspace total memory exists.
-    try {
-      const info = workspace ?? await workspaceInfoOf(root)
-      const total = await totalBrainOf(info)
-      if (info !== undefined && total !== null) {
-        const paths = workspaceMemoryPaths(info.id)
-        await recordFolderScopes(
-          paths.dataDir, root, map.scopes ?? [], map.unreadableDirs ?? [],
-          new Date(map.scannedAt).toISOString(), map.version,
-        )
-        await writeWorkspaceDoc(paths.dataDir, info)
-      }
-    } catch {
-      // workspace-level bookkeeping must not break a folder refresh
     }
     return map
   }
@@ -636,6 +658,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         inner.commands as WolfCliCommandsService,
         workspaceEnabled,
         () => config.cerebrumWarnTokens,
+        resolveWolfCliWorkspaces,
       ),
       'openwolf: /wolf-cli command',
     )
@@ -697,6 +720,28 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     } catch {
       totalBrain = null
     }
+    // Buglog archive lifecycle: same detect-at-start, archive-at-first-turn-end
+    // pattern as memory.md, covering both the current scope and total memory.
+    if (config.buglogAutoArchive && config.brainEnabled) {
+      try {
+        const scopeBrain = await brainOf(root, workspace)
+        const scopeDue = scopeBrain !== null
+          && (await scopeBrain.buglogArchiveDue({
+            days: config.buglogArchiveDays,
+            keepLatest: config.buglogArchiveKeep,
+          })).due
+        const workspaceDue = totalBrain !== null
+          && (await totalBrain.buglogArchiveDue({
+            days: config.buglogArchiveDays,
+            keepLatest: config.buglogArchiveKeep,
+          })).due
+        if ((scopeDue || workspaceDue) && sessionId !== '') {
+          buglogArchivePending.set(sessionId, { root, scope: scopeDue, workspace: workspaceDue })
+        }
+      } catch {
+        // detection is best-effort; never block session start
+      }
+    }
     if (!config.digestEnabled) return
     const brain = await brainOf(root, workspace)
     if (brain === null) return
@@ -725,7 +770,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           const workspaceText = await buildWorkspaceDigest(totalBrain, workspace, root)
           if (workspaceText !== '') {
             agent.inject(wolfMessage(workspaceText, agent.session))
-            await recordInjection(totalBrain, sessionId, 'workspace_digest', workspaceText)
+            // Account the injection in the current scope's ledger; the total
+            // memory keeps no ledger of its own (nothing reads it).
+            await recordInjection(brain, sessionId, 'workspace_digest', workspaceText)
           }
         } catch {
           // workspace digest is best-effort
@@ -833,6 +880,37 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           }
         }
       }
+      const pendingBugs = buglogArchivePending.get(sessionId)
+      if (pendingBugs !== undefined) {
+        buglogArchivePending.delete(sessionId)
+        if (config.buglogAutoArchive) {
+          try {
+            const pendingWorkspace = await workspaceInfoOf(pendingBugs.root, sessionId)
+            if (workspaceEnabled(pendingBugs.root, pendingWorkspace?.id)) {
+              if (pendingBugs.scope) {
+                const pendingBrain = await brainOf(pendingBugs.root, pendingWorkspace)
+                if (pendingBrain !== null) {
+                  await pendingBrain.archiveBuglog({
+                    days: config.buglogArchiveDays,
+                    keepLatest: config.buglogArchiveKeep,
+                  })
+                }
+              }
+              if (pendingBugs.workspace) {
+                const pendingTotal = await totalBrainOf(pendingWorkspace)
+                if (pendingTotal !== null) {
+                  await pendingTotal.archiveBuglog({
+                    days: config.buglogArchiveDays,
+                    keepLatest: config.buglogArchiveKeep,
+                  })
+                }
+              }
+            }
+          } catch (err: unknown) {
+            console.warn(`[dsh-openwolf] buglog archive failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        }
+      }
     }
     const root =
       (session as { header?: { cwd?: string } }).header?.cwd ??
@@ -890,7 +968,9 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   // Memory archive lifecycle: a session that ends before its first turn end
   // never archives; drop its pending marker.
   ctx.on('agent/disposed', ({ agent }) => {
-    memoryArchivePending.delete(agentSessionId(agent))
+    const sessionId = agentSessionId(agent)
+    memoryArchivePending.delete(sessionId)
+    buglogArchivePending.delete(sessionId)
   })
 
   const readMtimeMs = async (root: string, rel: string): Promise<number | undefined> => {
@@ -1628,7 +1708,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       },
       target: {
         type: 'string',
-        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory for cross-folder facts only, multi-folder only).',
       },
     },
     output: {
@@ -1710,7 +1790,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       },
       target: {
         type: 'string',
-        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory for cross-folder facts only, multi-folder only).',
       },
     },
     output: {
@@ -1771,7 +1851,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       },
       target: {
         type: 'string',
-        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory, multi-folder only).',
+        description: 'Target: scope (default, current folder .dshwolf) or workspace (workspace-level total memory for cross-folder facts only, multi-folder only).',
       },
     },
     output: {

@@ -33,17 +33,18 @@ export function describeMemoryWrite(
   toolName: string,
   args: Record<string, unknown> | undefined,
 ): string | null {
+  const target = args?.target === 'workspace' ? 'workspace total memory' : 'current scope'
   if (toolName === 'wolf_learn') {
     const section = typeof args?.section === 'string' && args.section !== '' ? args.section : 'Preferences'
     const entry = typeof args?.entry === 'string' ? args.entry : ''
     if (entry === '') return null
-    return `cerebrum.md §${clip(section)}: ${clip(entry)}`
+    return `${target}: cerebrum.md §${clip(section)}: ${clip(entry)}`
   }
   if (toolName === 'wolf_bug') {
     const error = typeof args?.error === 'string' ? args.error : ''
     if (error === '') return null // search mode is a read
     const fix = typeof args?.fix === 'string' ? args.fix : ''
-    return `buglog.json: ${clip(error)}${fix === '' ? '' : ` → ${clip(fix)}`}`
+    return `${target}: buglog.json: ${clip(error)}${fix === '' ? '' : ` → ${clip(fix)}`}`
   }
   return null
 }

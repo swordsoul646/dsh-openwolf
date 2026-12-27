@@ -3,6 +3,7 @@
 - 日期：2026-12-26
 - 状态：用户已确认（“按此方案执行”），已在 0.13.0 实现。
 - 用语：`openwolf` = cytostack/openwolf CLI；`dsh-openwolf` = 本工程；`上游` = hawk2048/dsh-openwolf。
+- 后续变更（2026-12-27）：工作区级 `scopes.json` 已移除；嵌套边界仍由各 folder 的扫描结果与 `hooks/_scan-state.json` 维护。总记忆改用精简骨架（`STATUS.md` / `cerebrum.md` / `buglog.json` / `config.json`），不再创建 `memory.md`、`OPENWOLF.md`、`cron-tasks.json`、`workspace.json`；`STATUS.md` / `cerebrum.md` / `buglog.json` 仅收录跨文件夹内容。
 
 ## 1. 最终模型
 
