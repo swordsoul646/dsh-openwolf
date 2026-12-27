@@ -85,8 +85,13 @@ jobs:
 
       - name: Package sanity (tarball contents)
         run: |
+          # Swap in the English README so the tarball checked here is the
+          # one npm will publish (inject is idempotent; the trap restores the
+          # Chinese README even if the check fails).
+          node scripts/inject-npm-readme.mjs inject
+          trap 'node scripts/inject-npm-readme.mjs restore' EXIT
           npm pack --dry-run --json > pack.json
-          node -e "const j=require('./pack.json')[0]; const f=j.files.map(x=>x.path); for (const need of ['lib/index.js','cordis.patch.yml','bin/wolf.mjs','README.md']) { if (!f.includes(need)) { console.error('missing '+need); process.exit(1) } } console.log('pack ok: '+f.length+' files')"
+          node -e "const fs=require('fs'); const j=require('./pack.json')[0]; const f=j.files.map(x=>x.path); for (const need of ['lib/index.js','cordis.patch.yml','bin/wolf.mjs','README.md']) { if (!f.includes(need)) { console.error('missing '+need); process.exit(1) } } if (f.includes('README-en.md')) { console.error('README-en.md must not be packed'); process.exit(1) } if (fs.readFileSync('README.md','utf8') !== fs.readFileSync('.tmp/npm-readme-backup/README-en.md','utf8')) { console.error('README.md is not the English README'); process.exit(1) } console.log('pack ok: '+f.length+' files')"
 
       - name: Publish to npm
         run: |

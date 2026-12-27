@@ -4,44 +4,70 @@
  *   - GitHub default  : README.md      (Chinese)
  *   - npm page README : README-en.md   (English)
  *
- * npm picks its page README from package.json `readme`, and by default
- * auto-detects `README.*` (which would be the Chinese README.md). This
- * script is wired as `prepublishOnly` (inject) and `postpublish` (restore),
- * so the English README is what npm packs, and the working tree stays clean
- * afterwards.
+ * npm renders the README file at the package root, so the package.json
+ * gets no non-standard `readme` field. Instead this script swaps the files
+ * around the publish:
+ *   inject  : stash the Chinese README.md and README-en.md under .tmp/, then
+ *             put the English README in place as README.md
+ *   restore : put both original files back
+ *
+ * Wired as `prepublishOnly` (inject) and `postpublish` (restore), so the
+ * published tarball carries a standard English README.md and the working
+ * tree stays clean afterwards. Injection is idempotent.
  */
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, copyFileSync, renameSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
-const pkgPath = join(root, 'package.json')
-const backupPath = join(root, '.package.json.readme.bak')
+const readmePath = join(root, 'README.md')
+const englishPath = join(root, 'README-en.md')
+const backupDir = join(root, '.tmp', 'npm-readme-backup')
+const zhBackup = join(backupDir, 'README.md')
+const enBackup = join(backupDir, 'README-en.md')
 
 const mode = process.argv[2] ?? 'inject'
 
+function fail(message) {
+  console.error(`✗ ${message}`)
+  process.exit(1)
+}
+
 if (mode === 'inject') {
-  const en = readFileSync(join(root, 'README-en.md'), 'utf8')
-  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-  // Backup the pristine package.json (without the readme field) once.
-  if (!existsSync(backupPath)) {
-    writeFileSync(backupPath, JSON.stringify(pkg, null, 4) + '\n', 'utf8')
+  if (!existsSync(englishPath) && !existsSync(enBackup)) {
+    fail('README-en.md is missing — cannot build the npm README')
   }
-  pkg.readme = en
-  pkg.readmeFilename = 'README-en.md'
-  writeFileSync(pkgPath, JSON.stringify(pkg, null, 4) + '\n', 'utf8')
-  console.log('✓ npm readme injected (English README-en.md)')
+  if (!existsSync(backupDir) && !existsSync(readmePath)) {
+    fail('README.md is missing — run inject from a clean tree')
+  }
+  mkdirSync(backupDir, { recursive: true })
+  // First run only: stash the originals. A later run (e.g. the CI sanity
+  // step followed by npm publish) finds them in .tmp/ and just re-copies.
+  if (!existsSync(zhBackup)) {
+    if (!existsSync(readmePath)) {
+      fail('README.md is missing — cannot stash it')
+    }
+    renameSync(readmePath, zhBackup)
+  }
+  if (!existsSync(enBackup)) {
+    renameSync(englishPath, enBackup)
+  }
+  copyFileSync(enBackup, readmePath)
+  console.log('✓ README.md is now the English README (README-en.md) for publish')
 } else if (mode === 'restore') {
-  if (existsSync(backupPath) && readFileSync(backupPath, 'utf8').trim() !== '') {
-    const clean = readFileSync(backupPath, 'utf8')
-    writeFileSync(pkgPath, clean)
-    rmSync(backupPath, { force: true })
-    console.log('✓ package.json restored (readme field removed)')
+  if (existsSync(zhBackup)) {
+    copyFileSync(zhBackup, readmePath)
+  }
+  if (existsSync(enBackup)) {
+    copyFileSync(enBackup, englishPath)
+  }
+  if (existsSync(backupDir)) {
+    rmSync(backupDir, { recursive: true, force: true })
+    console.log('✓ README.md / README-en.md restored')
   } else {
-    console.log('no valid backup found — nothing to restore')
+    console.log('no publish backup found — nothing to restore')
   }
 } else {
-  console.error(`unknown mode: ${mode}`)
-  process.exit(1)
+  fail(`unknown mode: ${mode}`)
 }

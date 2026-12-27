@@ -20,8 +20,7 @@
         "cordis.patch.yml",
         "bin",
         "CHANGELOG.md",
-        "NOTICE",
-        "README-en.md"
+        "NOTICE"
     ],
     "engines": {
         "node": ">=20.19.0",
