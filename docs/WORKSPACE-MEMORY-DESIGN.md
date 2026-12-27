@@ -29,7 +29,7 @@
 
 ## 2. 文件落位
 
-`~/.dsh` 是 DSH 默认 home，可被 `DSH_HOME` 覆盖；本机 `DSH_HOME=C:\Users\Frank.WU-WIN-AMD\.dsh`。
+`~/.dsh` 是 DSH 默认 home，可被 `DSH_HOME` 覆盖。
 按 `@deepseek-ai/dsh-home-paths`：新文件放类别目录（`data` / `state` / `cache` 等）+ owner `dsh-openwolf`，用 `resolveDshHome()` / `dshPath()`，不要硬编码 `~/.dsh`。
 
 | 文件/内容 | 单文件夹工作区 | 多文件夹工作区 |

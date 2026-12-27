@@ -15,6 +15,7 @@
 | [docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md) | 与 openwolf 的版本对照表 |
 | [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md) | 本工程与上游的行为差异 |
 | [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md) | openwolf 2.0.1 → 2.5.3 变化与适配状态 |
+| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | 维护本仓库自身的自用效果参考（`npm run evidence -- --version vX.Y.Z` 更新） |
 | [docs/OPENWOLF-PORT.md](docs/OPENWOLF-PORT.md) | v0.2 移植计划（历史快照） |
 | [docs/REPLICATION-REVIEW.md](docs/REPLICATION-REVIEW.md) | 复刻复盘（历史） |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | v0.2 路线图（历史提案） |
@@ -133,6 +134,12 @@ provider 上报合计）：
 多个文件或重复读同一文件时才兑现。openwolf 项目数据（启发式估算）平均
 **~65.8% token 下降、拦下 71% 的重复读**。预期：**会话触及多个文件或足够长
 时回本**。
+
+**本仓库自用样本**（2026-12-25 快照）：23 个有实测记录的会话，实测约 3.93M
+tokens，dsh-openwolf 净注入约 19.1k（0.49%）；当时留存的 7 个会话记录 44 次
+读取，其中 35 次是切片读，触及的 20 个文件若整文件读需 84.5k tokens。账本不
+直接记录“节省”；发布前用 `npm run evidence -- --version vX.Y.Z` 更新快照，口径与局限见
+[docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md)。
 
 插件每个会话新增什么：
 

@@ -7,8 +7,10 @@ provenance 自动生成。
 ## 日常发版
 
 1. 改 `package.json` 的 `version`、`CHANGELOG.md`，并新增
-   `docs/release-notes/v<version>.md`（会作为 GitHub Release 的说明正文），把全部
-   改动提交到 master（提交信息：`chore: release <version> - <一句话说明>`）。
+   `docs/release-notes/v<version>.md`（会作为 GitHub Release 的说明正文）；运行
+   `npm run evidence -- --version v<version>` 更新 `docs/SELF-USE-EVIDENCE.md` 的自用快照
+   （`--version` 用开发者预期的发版版本号）。把全部改动提交到 master（提交信息：
+   `chore: release <version> - <一句话说明>`）。
 2. 打 tag 并推送（annotated tag，与历史一致）：
 
    ```bash

@@ -16,6 +16,7 @@ repository `swordsoul646/dsh-openwolf`); **upstream** is
 | [docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md) | version alignment with openwolf |
 | [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md) | behavior differences from upstream |
 | [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md) | openwolf 2.0.1 → 2.5.3 changes and adaptation status |
+| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | self-use evidence from maintaining this repo (`npm run evidence -- --version vX.Y.Z`) |
 | [docs/OPENWOLF-PORT.md](docs/OPENWOLF-PORT.md) | v0.2 port plan (historical snapshot) |
 | [docs/REPLICATION-REVIEW.md](docs/REPLICATION-REVIEW.md) | replication review (historical) |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | v0.2 roadmap (historical proposal) |
@@ -152,6 +153,13 @@ session reads multiple files or re-reads the same file. openwolf's field data
 (heuristic estimates) averaged **~65.8% token reduction across 20 projects /
 132 sessions, with 71% of repeated reads caught**. Expect the plugin to
 **break even once a session touches a handful of files or runs long**.
+
+**Self-use sample (this repo, 2026-12-25 snapshot)**: 23 sessions with measured
+usage, ~3.93M measured tokens, ~19.1k injected by dsh-openwolf (0.49%); the 7
+retained hook sessions recorded 44 reads, 35 of them ranged, and the 20 touched
+files would cost 84.5k tokens if read in full. The ledger has no direct "saved"
+counter; run `npm run evidence -- --version vX.Y.Z` before a release to update the snapshot. See
+[docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) for scope and limits.
 
 What the plugin adds per session:
 

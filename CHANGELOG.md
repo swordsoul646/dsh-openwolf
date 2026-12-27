@@ -5,6 +5,52 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.15.0] — 2026-12-28
+
+### Added
+
+- **Buglog auto-archive.** `buglogAutoArchive` (default on), `buglogArchiveDays`
+  (default 90) and `buglogArchiveKeep` (default 50): stale records are detected
+  at first-turn start and moved at the end of the first turn into
+  `.dshwolf/archive/buglog-<timestamp>.json`, with a restore pointer left at the
+  top level of `buglog.json`; the FTS index is invalidated and search covers live
+  records only. `dshwolf bug archive [--days=N] [--keep=N] [--json] [dir]`
+  triggers the same archive manually. The settings page exposes the three fields.
+- **`/wolf-cli` target selection.** `--workspace` targets the current workspace's
+  total memory, `--workspace=<id>` a specific workspace, `--folder=<path>` a
+  specific folder's `.dshwolf`, and `--all` walks every enabled workspace's
+  folders (with `--workspace`: every enabled workspace's total memory).
+  Workspace targets support `status`, `memory add` / `memory bug`,
+  `bug search` / `bug archive`; multi-target output is grouped per target and a
+  failing target does not stop the rest. Standalone `dshwolf` still works by
+  directory only.
+- **Self-use evidence tooling.** `npm run evidence -- --version vX.Y.Z`
+  regenerates `docs/SELF-USE-EVIDENCE.md` from the local `.dshwolf/` token
+  ledger, anatomy index and hook session files; tests cover collection,
+  rendering and upsert. Linked from MAINTAIN / MAINTAIN-en and the release guide.
+
+### Changed
+
+- **Workspace total memory writes only what it uses.** The total brain is
+  created in minimal mode: no `memory.md`, `OPENWOLF.md`, `cron-tasks.json`,
+  `workspace.json` or `scopes.json` is generated. `STATUS.md` / `cerebrum.md` /
+  `buglog.json` hold cross-folder facts only; the session digest says so and no
+  longer lists nested scopes.
+- **`memoryWriteMode` clarified.** The switch only governs `wolf_learn` /
+  `wolf_bug` writes to cerebrum/buglog. Approval prompts now show whether the
+  target is the current scope or the workspace total memory, and the settings
+  labels/hints say so. `wolf_status`, the automatic action log and direct file
+  edits are unaffected.
+- **npm README.** The English README is published as the standard `README.md`
+  (the non-standard package.json `readme` field is gone); `README-en.md` is no
+  longer packed, and the release workflow verifies the tarball contents.
+
+### Fixed
+
+- **Release README packaging.** The publish step swaps in the English README
+  instead of relying on a non-standard `readme` field, so npm renders the
+  English page and the tarball no longer ships a duplicate `README-en.md`.
+
 ## [0.14.2] — 2026-12-27
 
 ### Changed
