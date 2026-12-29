@@ -97,17 +97,21 @@ async function renderTokens() {
   const d = await get('/report');
   main.innerHTML = '';
   const injected = d.injectedTokens || 0;
+  const saved = d.savedTokens || 0;
   const measured = d.measuredTokens || 0;
   const overhead = typeof d.overheadRatio === 'number'
     ? (d.overheadRatio * 100).toFixed(1) + '% of measured'
     : (measured > 0 ? (injected / measured * 100).toFixed(1) + '% of measured' : 'n/a');
   const sourceRows = Object.entries(d.injectedBySource || {}).sort((a, b) => b[1] - a[1]);
+  const savedSourceRows = Object.entries(d.savedBySource || {}).sort((a, b) => b[1] - a[1]);
   main.appendChild(section('Tokens', kv([
     ['sessions', d.totalSessions], ['measured', d.measuredTokens + ' tok'],
     ['estimated', d.estimatedTokens + ' tok'],
     ['injected by openwolf', injected + ' tok'],
+    ['saved by openwolf (est.)', saved + ' tok'],
     ['overhead vs measured', overhead],
     ...sourceRows.map(([source, tokens]) => ['injected · ' + source, tokens + ' tok']),
+    ...savedSourceRows.map(([source, tokens]) => ['saved · ' + source, tokens + ' tok']),
     ...(d.sessions || []).slice(-5).map(s => ['session ' + String(s.session_id).slice(0, 8), (s.measured_tokens ?? 0) + ' tok · ' + (s.agent ?? '')]),
   ])));
 }
@@ -137,6 +141,7 @@ async function renderHealth() {
   const sourceRows = Object.entries(inj.bySource || {}).sort((a, b) => b[1] - a[1]);
   const injRows = [
     ['injected tokens', (inj.injectedTokens || 0) + ' tok'],
+    ['saved tokens (est.)', (inj.savedTokens || 0) + ' tok'],
     ['measured tokens', (inj.measuredTokens || 0) + ' tok'],
     ['overhead ratio', typeof inj.overheadRatio === 'number' ? (inj.overheadRatio * 100).toFixed(1) + '%' : 'n/a'],
   ];
@@ -255,6 +260,19 @@ function sourceTotals(ledger: Ledger): Record<string, number> {
   const totals: Record<string, number> = {}
   for (const session of ledger.sessions) {
     for (const [source, tokens] of Object.entries(session.injected_by_source ?? {})) {
+      totals[source] = (totals[source] ?? 0) + tokens
+    }
+  }
+  return totals
+}
+
+/** Prefer the lifetime roll-up; fall back to summing retained session rows. */
+function savedSourceTotals(ledger: Ledger): Record<string, number> {
+  const lifetime = ledger.lifetime.saved_by_source
+  if (lifetime !== undefined && Object.keys(lifetime).length > 0) return lifetime
+  const totals: Record<string, number> = {}
+  for (const session of ledger.sessions) {
+    for (const [source, tokens] of Object.entries(session.saved_by_source ?? {})) {
       totals[source] = (totals[source] ?? 0) + tokens
     }
   }
@@ -412,6 +430,8 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
       if (pathname === '/api/report') {
         const ledger = await brain.readLedger()
         const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+        const savedTokens = ledger.lifetime.saved_tokens
+          ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
         const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
         return respond(200, {
           totalSessions: ledger.lifetime.total_sessions,
@@ -419,6 +439,8 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
           estimatedTokens: ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0),
           injectedTokens,
           injectedBySource: sourceTotals(ledger),
+          savedTokens,
+          savedBySource: savedSourceTotals(ledger),
           overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
           sessions: ledger.sessions.slice(-10),
         })
@@ -437,7 +459,10 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
         const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
         const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
         const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+        const savedTokens = ledger.lifetime.saved_tokens
+          ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
         const bySource = sourceTotals(ledger)
+        const savedBySource = savedSourceTotals(ledger)
         const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
         const statusBudget =
           config.openwolf.context.state_budgets?.['STATUS.md'] ??
@@ -484,7 +509,7 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
             statusPresent: handoff.present,
             nextPhaseFilled: handoff.nextPhaseFilled,
           },
-          injection: { injectedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource },
+          injection: { injectedTokens, savedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource, savedBySource },
           sessions: {
             total: ledger.lifetime.total_sessions,
             tracked: ledger.sessions.length,

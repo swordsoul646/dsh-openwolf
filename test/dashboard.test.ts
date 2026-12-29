@@ -19,6 +19,7 @@ before(async () => {
   brain = new WolfBrain(dir, '.dshwolf')
   await brain.ensure()
   await brain.recordSessionUsage('sess-1', 'deepseek-v4-flash', 12345)
+  await brain.recordSaving('sess-1', 'duplicate_read_denied', 400)
   server = await startDashboard({ brain, token: 'secret123', port: 0 })
   cleanup = () => rm(dir, { recursive: true, force: true })
 })
@@ -45,6 +46,8 @@ test('dashboard serves the HTML page and report endpoint', async () => {
   const report = await (await fetch(`${server.url}/api/report?token=secret123`)).json()
   assert.equal(report.totalSessions, 1)
   assert.equal(report.measuredTokens, 12345)
+  assert.equal(report.savedTokens, 400)
+  assert.equal(report.savedBySource.duplicate_read_denied, 400)
 })
 
 test('dashboard status and anatomy endpoints', async () => {
@@ -76,6 +79,8 @@ test('dashboard context-health endpoint summarizes scan, budgets, injection and 
   assert.equal(h.handoff.nextPhaseFilled, false, 'placeholder STATUS is not a filled handoff')
   assert.equal(h.injection.measuredTokens, 12345)
   assert.equal(h.injection.injectedTokens, 250)
+  assert.equal(h.injection.savedTokens, 400)
+  assert.equal(h.injection.savedBySource.duplicate_read_denied, 400)
   assert.equal(h.injection.bySource.digest, 250)
   assert.ok(Math.abs(h.injection.overheadRatio - 250 / 12345) < 1e-9)
   assert.equal(h.sessions.total, 1)
