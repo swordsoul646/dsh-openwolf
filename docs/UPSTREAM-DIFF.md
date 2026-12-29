@@ -56,9 +56,8 @@
 
 - 上游：`dshwolf init --agent <profile|all>` 与 `dshwolf harness add <profile>`
   会改写 profile（`dependencies` + bundle 行）并运行安装。
-- 本工程：`dshwolf harness add` 已移除；`dshwolf init --agent` 只打印对应的
-  `dsh plugin` 命令；`dshwolf harness status` 保持只读。接线由 DSH 自己的插件
-  管理完成。
+- 本工程：`dshwolf harness add` 与 `dshwolf init` 已移除；`dshwolf harness
+  status` 保持只读。接线由 DSH 自己的插件管理完成。
 
 ## 6. 配置来源收口
 

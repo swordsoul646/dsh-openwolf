@@ -27,6 +27,10 @@ promoted to `latest` when verified. Version history follows
   `src/cron.ts`, the `cron-tasks.json` seed and the `dashboard` block in
   `config.json` are removed; the daemon was its only executor. Recover from
   git history if needed.
+- **`dshwolf init` CLI command.** The brain already initializes lazily on first
+  use, and the `wolf_init` tool covers explicit initialization; the CLI
+  subcommand and its `--agent` hint are removed. Other CLI commands and
+  `/wolf-cli` workspace targeting are unchanged.
 
 ## [0.16.0] — 2026-12-29
 

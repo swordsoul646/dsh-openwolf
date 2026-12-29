@@ -27,43 +27,6 @@ after(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-test('dshwolf init creates the brain', async () => {
-  out = ''
-  const code = await main(['init', dir], io)
-  assert.equal(code, 0)
-  assert.match(out, /brain initialized/)
-  await assert.rejects(() => readFile(join(dir, '.dshwolf/config.json'), 'utf8').then(() => Promise.reject(new Error('missing'))), /missing/)
-})
-
-test('dshwolf init --agent no longer edits DSH profiles; it points at the DSH command', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-init-agent-'))
-  await mkdir(join(profiles, 'web'), { recursive: true })
-  await writeFile(join(profiles, 'web/package.json'), JSON.stringify({
-    name: 'dsh-profile-web', private: true,
-    dependencies: {},
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
-  }))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    out = ''
-    err = ''
-    assert.equal(await main(['init', dir, '--agent', 'deepseek-harness', '--no-install'], io), 0)
-    assert.match(out, /brain initialized/)
-    assert.match(err, /dsh plugin --profile web add @frankrwu\/dsh-openwolf/)
-    const doc = JSON.parse(await readFile(join(profiles, 'web/package.json'), 'utf8'))
-    assert.equal(doc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'profile is not modified')
-
-    err = ''
-    assert.equal(await main(['init', dir, '--agent', 'all', '--no-install'], io), 0)
-    assert.match(err, /dsh plugin --profile <name> add @frankrwu\/dsh-openwolf/)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
 test('dshwolf scan builds the index and pins state', async () => {
   out = ''
   const code = await main(['scan', dir], io)
@@ -137,21 +100,13 @@ test('workspace commands refuse a missing target directory instead of creating i
   }
 })
 
-test('only init creates a missing workspace directory', async () => {
-  const fresh = join(dir, 'fresh-project')
-  out = ''
-  err = ''
-  assert.equal(await main(['init', fresh], io), 0)
-  assert.match(out, /brain initialized/)
-  assert.match(await readFile(join(fresh, '.dshwolf/STATUS.md'), 'utf8'), /# STATUS/)
-  await rm(fresh, { recursive: true, force: true })
-})
-
 test('unknown command prints usage and exits 2', async () => {
-  out = ''
-  err = ''
-  assert.equal(await main(['frobnicate'], io), 2)
-  assert.match(err, /usage:/)
+  for (const args of [['frobnicate'], ['init', dir]]) {
+    out = ''
+    err = ''
+    assert.equal(await main(args, io), 2, `${args.join(' ')} exits 2`)
+    assert.match(err, /usage:/)
+  }
 })
 
 test('--help / -h / bare invocation print grouped usage and exit 0', async () => {
@@ -196,8 +151,8 @@ test('top-level help points at subcommand help', async () => {
 })
 
 test('usage report groups recorded usage by agent', async () => {
-  await main(['init', dir], io)
   const brain = new WolfBrain(dir, '.dshwolf')
+  await brain.ensure()
   await brain.recordSessionUsage('usage-a', 'model-a', 120)
   await brain.recordSessionUsage('usage-b', 'model-b', 80)
   out = ''
@@ -287,7 +242,6 @@ test('memory add and memory bug record manually', async () => {
 })
 
 test('find and map read the durable index', async () => {
-  await main(['init', dir], io)
   assert.equal(await main(['scan', dir], io), 0)
   out = ''
   assert.equal(await main(['find', 'app', `--dir=${dir}`], io), 0)
@@ -335,10 +289,17 @@ test('register/update/backups/restore round-trip with a test registry', async ()
   }
 })
 
-test('init creates OPENWOLF.md protocol', async () => {
-  const protocol = await readFile(join(dir, '.dshwolf/OPENWOLF.md'), 'utf8')
-  assert.match(protocol, /Operating Protocol/)
-  assert.match(protocol, /wolf_bug/)
+test('lazy brain creation writes the OPENWOLF.md protocol', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'openwolf-protocol-'))
+  try {
+    const brain = new WolfBrain(project, '.dshwolf')
+    await brain.ensure()
+    const protocol = await readFile(join(project, '.dshwolf/OPENWOLF.md'), 'utf8')
+    assert.match(protocol, /Operating Protocol/)
+    assert.match(protocol, /wolf_bug/)
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
 })
 
 test('dshwolf harness status lists profiles and wiring', async () => {
@@ -472,4 +433,3 @@ test('dshwolf harness status flags the upstream dsh-openwolf conflict', async ()
     await rm(profiles, { recursive: true, force: true })
   }
 })
-

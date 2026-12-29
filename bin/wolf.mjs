@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * dsh-openwolf standalone CLI — `dshwolf init | scan | scan --check | status |
- * report [dir]` (aliased as `wolf` for backward compatibility). Works without
- * a running harness by reusing the library (scanner/brain/render/digest).
+ * dsh-openwolf companion CLI — `dshwolf scan | scan --check | status | report
+ * [dir]` (aliased as `wolf` for backward compatibility). Works without a
+ * running harness by reusing the library (scanner/brain/render/digest).
  * Importable for tests: `main(argv, io)`.
  */
 import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVAL_HOURS, cerebrumSizeStatus } from '../lib/brain.js'
@@ -71,12 +71,7 @@ async function indexFilesForQuery(dir) {
 function resolveDir(argv, cwd = process.cwd()) {
   const flagged = argv.find((a) => a.startsWith('--dir='))
   if (flagged !== undefined) return resolve(cwd, flagged.slice(6))
-  // The value following `--agent` (OpenWolf-style space form) is NOT a dir.
-  const skip = new Set()
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--agent' && argv[i + 1] !== undefined && !argv[i + 1].startsWith('-')) skip.add(i + 1)
-  }
-  const positional = argv.filter((a, i) => !a.startsWith('-') && !skip.has(i))
+  const positional = argv.filter((a) => !a.startsWith('-'))
   const last = positional.at(-1)
   return last !== undefined ? resolve(cwd, last) : cwd
 }
@@ -84,7 +79,7 @@ function resolveDir(argv, cwd = process.cwd()) {
 /**
  * Require an existing directory for a workspace command.
  *
- * Only `init` may create a workspace directory. A mistyped or chat-forwarded
+ * No CLI command creates workspace directories. A mistyped or chat-forwarded
  * positional (for example a `/wolf-cli status ...` sentence) must fail instead
  * of creating a stray directory with a default `.dshwolf/` inside it.
  */
@@ -93,7 +88,7 @@ async function requireExistingDir(dir, io) {
   try {
     info = await stat(dir)
   } catch {
-    io.err(`directory not found: ${dir} — run \`dshwolf init ${dir}\` to create it`)
+    io.err(`directory not found: ${dir}`)
     return false
   }
   if (!info.isDirectory()) {
@@ -123,7 +118,6 @@ const USAGE = `usage: dshwolf <command> [args]
   (the one for Claude Code / Codex / OpenCode and other external agents).
 
   Brain lifecycle
-    dshwolf init [dir]            initialize .dshwolf/ brain
     dshwolf scan [dir]            rescan + pin state + render anatomy.md
     dshwolf scan --check [dir]    verify index vs filesystem (CI-friendly; exit 1 on drift)
     dshwolf status [dir]          brain health: config, scan state, ledger, memory/buglog
@@ -351,7 +345,6 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
   const dir = workspaceMode
     ? (typeof options.workspaceRoot === 'string' && options.workspaceRoot !== '' ? options.workspaceRoot : cwd)
     : resolveDir(rest, cwd)
-  // `init` is the only command allowed to create a workspace directory.
   if (EXISTING_DIR_COMMANDS.has(cmd) && !(await requireExistingDir(dir, io))) return 1
   const brain = new WolfBrain(
     dir,
@@ -360,20 +353,6 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
   )
 
   switch (cmd) {
-    case 'init': {
-      await brain.ensure()
-      io.out(`brain initialized at ${join(dir, '.dshwolf')}`)
-      // The CLI does not edit DSH profiles; DSH's own plugin management
-      // (dsh plugin add / Plugins → Add plugin) owns that state.
-      const agent = flagValue(rest, 'agent', undefined)
-      if (agent !== undefined) {
-        io.err('dshwolf no longer edits DSH profiles itself — DSH owns profile management.')
-        io.err(agent === 'all'
-          ? `Wire each profile with: dsh plugin --profile <name> add ${PACKAGE_NAME}`
-          : `Wire it with: dsh plugin --profile ${agent === 'deepseek-harness' || agent === 'dsh' || agent === 'harness' ? 'web' : agent} add ${PACKAGE_NAME}`)
-      }
-      return 0
-    }
     case 'scan': {
       const check = rest.includes('--check')
       await brain.ensure()

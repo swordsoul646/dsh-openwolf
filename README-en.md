@@ -47,7 +47,7 @@ English | [中文](README.md)
 > **openwolf** is the CLI tool maintained at
 > [`cytostack/openwolf`](https://github.com/cytostack/openwolf).
 > **dsh-openwolf runs only as a DeepSeek Harness plugin, not as the openwolf
-> CLI** (with the `dshwolf` command for init/index/diagnostics), and shares
+> CLI** (with the `dshwolf` command for index/diagnostics), and shares
 > neither its configuration nor brain directories; the feature design follows
 > openwolf's behavior, this release contains no openwolf code, and the project
 > is released under the MIT license.
@@ -137,11 +137,11 @@ agent understands intent, not exact phrasing.)
 ### Way 2 — Install the CLI standalone, then wire it into the harness
 
 The package is also a plain npm package: install it anywhere and the
-`dshwolf` CLI works on its own (init / scan / status / report / backups):
+`dshwolf` CLI works on its own (scan / status / report / backups):
 
 ```bash
 npm install -g @frankrwu/dsh-openwolf    # or: npm install --save-dev @frankrwu/dsh-openwolf in a project
-dshwolf init . && dshwolf scan .  # initialize + index the current directory
+dshwolf scan .  # index the current directory (creates .dshwolf/ on first use)
 ```
 
 **To also enable it inside the harness** (so sessions get the tools, session
@@ -155,7 +155,7 @@ dshwolf harness status                                # read-only: which profile
 ```
 
 > **Why this step exists.** The CLI and the harness plugin are two frontends
-> over the **same** `.dshwolf/` brain — what the CLI initializes (map, STATUS,
+> over the **same** `.dshwolf/` brain — what the CLI creates/maintains (map, STATUS,
 > memory, buglog, ledger) is exactly what the harness reads. But a global
 > `npm install` is invisible to the harness: it only resolves packages
 > declared in your profile's `dependencies` (verified: a global copy is *not*
@@ -174,7 +174,7 @@ that path.
 |---|---|
 | In-session tools | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` |
 | Automatic behavior | session-start digest, repeated-read warnings, symbol line-range hints, write action log, compaction survival, old-memory and old-buglog auto-archive (checked at first-turn start, run at first-turn end), STATUS Done auto-archive (on wolf_status write), cerebrum over-budget reminder (digest/wolf_report/status) |
-| CLI commands | init · scan · scan --check · status · report · bug search · register · update · backups · restore |
+| CLI commands | scan · scan --check · status · report · bug search · register · update · backups · restore |
 | Slash command (in DSH) | `/wolf-cli <args>`: run the dshwolf CLI in the session workspace; output stays in the UI and never enters model context |
 | Dashboard | OpenWolf tab in the right side panel: tokens, context health, anatomy, activity, bugs |
 
@@ -220,7 +220,7 @@ its first use in a workspace and rescans automatically:
 
 - **First contact**: the first `wolf_*` tool call (or the first session digest
   injection) creates `.dshwolf/` (with its `.gitignore`); the first `wolf_map` /
-  `wolf_refresh` scans the workspace. No `init` step required.
+  `wolf_refresh` scans the workspace. No separate initialization step required.
 - **Auto-refresh**: a debounced watcher rescans on file changes; `write`/`edit`
   results re-analyze the single changed file immediately, so the map and
   `anatomy.md` stay fresh while you work.
@@ -237,7 +237,6 @@ as tools inside a session):
 |---|---|---|
 | Rebuild the whole index from disk now | `dshwolf scan` | `wolf_refresh` |
 | Verify the index still matches the filesystem (CI-friendly) | `dshwolf scan --check` | `wolf_scan` |
-| Initialize `.dshwolf/` by hand (idempotent, rarely needed) | `dshwolf init` | `wolf_init` |
 | Write/read the session handoff doc | `dshwolf status` | `wolf_status` |
 | Update every registered project (with backup first) | `dshwolf update` | — |
 | Roll back `.dshwolf/` from a timestamped backup | `dshwolf restore` | — |
@@ -270,15 +269,14 @@ scheduling have been removed.
 ## Commands
 
 All commands take an optional directory (default: current working directory).
-The target directory must already exist: except for `dshwolf init`, commands
-fail on a missing directory instead of creating it (so a stray argument is
-never treated as a workspace). They are grouped by what you are trying to do:
+The target directory must already exist: commands fail on a missing directory
+instead of creating it (so a stray argument is never treated as a workspace).
+They are grouped by what you are trying to do:
 
 **Brain lifecycle**
 
 | Command | What it does | When to use it |
 |---|---|---|
-| `dshwolf init [dir]` | Create `.dshwolf/` (idempotent); `--agent <profile>` only prints the matching `dsh plugin` command and does not edit profiles | Usually unnecessary — the brain initializes itself on first use |
 | `dshwolf scan [dir]` | Rebuild the project index and render `anatomy.md` | After a big change outside the harness (e.g. `git pull`) when you want the map rebuilt now |
 | `dshwolf scan --check [dir]` | Verify the index matches the filesystem (size/mtime + git HEAD) | CI or pre-session verification; exits 1 on drift |
 | `dshwolf status [dir]` | Brain health: config, scan state, ledger, memory/buglog counts | "Is my brain healthy?" |

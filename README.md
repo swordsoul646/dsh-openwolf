@@ -116,12 +116,12 @@ agent 会执行 `dsh plugin --profile web add @frankrwu/dsh-openwolf`、重启�
 
 ### 方式 2 —— 独立安装 CLI，再接进 harness
 
-本包也是普通 npm 包：装在任何地方，`dshwolf` CLI 即可独立使用（init /
-scan / status / report / backups）：
+本包也是普通 npm 包：装在任何地方，`dshwolf` CLI 即可独立使用（scan /
+status / report / backups）：
 
 ```bash
 npm install -g @frankrwu/dsh-openwolf    # 或项目内：npm install --save-dev @frankrwu/dsh-openwolf
-dshwolf init . && dshwolf scan .     # 初始化 + 索引当前目录
+dshwolf scan .     # 索引当前目录（首次使用时自动创建 .dshwolf/）
 ```
 
 **要在 harness 里也使能**（会话获得工具、会话摘要、读/写拦截——而不只是
@@ -134,7 +134,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 ```
 
 > **为什么需要这一步。** CLI 和 harness 插件是同一个 `.dshwolf/` 大脑的两个
-> 前端——CLI 初始化的内容（地图、STATUS、memory、buglog、账本）正是 harness
+> 前端——CLI 创建/维护的内容（地图、STATUS、memory、buglog、账本）正是 harness
 > 读取的内容。但全局 `npm install` 对 harness **不可见**：harness 只解析你
 > profile `dependencies` 里声明的包（已实测：profile `node_modules` 解析不到
 > 全局副本）。两个前端并存——CLI 给人和脚本用、插件给会话用，共享同一个
@@ -150,7 +150,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 |---|---|
 | 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` |
 | 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存、旧记忆与旧 buglog 自动归档（首轮对话开始检测/结束执行）、STATUS Done 自动归档（wolf_status 写入时）、cerebrum 超限提醒（摘要/wolf_report/status） |
-| CLI 命令 | init · scan · scan --check · status · report · bug search · bug archive · register · update · backups · restore |
+| CLI 命令 | scan · scan --check · status · report · bug search · bug archive · register · update · backups · restore |
 | 斜杠命令（DSH 内） | `/wolf-cli <args>`：在会话工作区里直接运行 dshwolf CLI，输出只显示在界面、不进模型上下文 |
 | 仪表盘 | 右侧 side panel 的 OpenWolf 标签页：token、上下文健康、anatomy、活动、bugs |
 
@@ -195,7 +195,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 
 - **首次接触**：第一次调用 `wolf_*` 工具，或新会话注入摘要时，即创建
   `.dshwolf/`（含 `.gitignore`）；第一次 `wolf_map` / `wolf_refresh` 扫描工作区。
-  不需要单独执行 init。
+  不需要单独初始化。
 - **自动刷新**：防抖 watcher 在文件变更时重扫；`write`/`edit` 结果立即
   重分析被改文件，地图和 `anatomy.md` 随你的工作保持新鲜。
 - **会话开始摘要**：每个新会话注入预算封顶的渐进摘要（状态文件索引、真正填写的
@@ -208,7 +208,6 @@ dshwolf harness status                                # 只读查询：哪些 pr
 |---|---|---|
 | 立刻从磁盘重建整个索引 | `dshwolf scan` | `wolf_refresh` |
 | 校验索引与文件系统一致（CI 友好） | `dshwolf scan --check` | `wolf_scan` |
-| 手动初始化 `.dshwolf/`（幂等，很少需要） | `dshwolf init` | `wolf_init` |
 | 读写会话交接文档 | `dshwolf status` | `wolf_status` |
 | 更新所有已注册项目（先备份） | `dshwolf update` | — |
 | 从时间戳备份回滚 `.dshwolf/` | `dshwolf restore` | — |
@@ -236,14 +235,13 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 
 ## 命令
 
-所有命令都接受可选目录参数（默认当前工作目录）。目标目录必须已存在：除 `dshwolf init`
-外，命令遇到不存在的目录会直接报错，不会创建目录（避免把误传的参数当成目录）。按使用场景分组：
+所有命令都接受可选目录参数（默认当前工作目录）。目标目录必须已存在：命令遇到不存在的
+目录会直接报错，不会创建目录（避免把误传的参数当成目录）。按使用场景分组：
 
 **大脑生命周期**
 
 | 命令 | 作用 | 什么时候用 |
 |---|---|---|
-| `dshwolf init [dir]` | 创建 `.dshwolf/`（幂等）；`--agent <profile>` 只提示对应的 `dsh plugin` 命令，不改 profile | 通常不需要——大脑首次使用时自动初始化 |
 | `dshwolf scan [dir]` | 重建项目索引、渲染 `anatomy.md` | 在 harness 之外做了大改动（如 `git pull`）想立刻重建地图 |
 | `dshwolf scan --check [dir]` | 校验索引与文件系统一致（size/mtime + git HEAD） | CI 或会话前校验；漂移退出码 1 |
 | `dshwolf status [dir]` | 大脑健康：配置、扫描状态、账本、memory/buglog 计数 | "我的大脑健康吗？" |
