@@ -3,16 +3,16 @@
 <!-- self-use-evidence:ledger:begin -->
 ## 当前账本快照
 
-统计时点：2026-12-29T17:44:51+08:00。对应版本：v0.15.0。数据源：`.dshwolf/token-ledger.json`。
+统计时点：2026-12-29T18:02:03+08:00。对应版本：v0.15.0。数据源：`.dshwolf/token-ledger.json`。
 
 | 指标 | 数值 |
 | --- | --- |
-| 会话数（lifetime.total_sessions） | 37 |
-| 实测 token（sessions[].measured_tokens 合计） | 8,130,139 |
-| 注入 token（lifetime.injected_tokens） | 68,057（占实测 0.84%） |
+| 会话数（lifetime.total_sessions） | 1 |
+| 实测 token（sessions[].measured_tokens 合计） | 264,203 |
+| 注入 token（lifetime.injected_tokens） | 0（占实测 0.00%） |
 | 节省 token（lifetime.saved_tokens，估算净值） | 0 |
-| 净节省（节省 − 注入） | -68,057 |
-| 注入构成 | 会话摘要 27,099（39.8%）、anatomy 提示 24,599（36.1%）、指令重注入 15,949（23.4%）、自读治理 410（0.6%） |
+| 净节省（节省 − 注入） | 0 |
+| 注入构成 | — |
 | 节省构成 | — |
 
 口径见文末「口径与局限」。
