@@ -5,6 +5,39 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [0.16.0] — 2026-12-29
+
+### Added
+
+- **Token savings accounting.** The token ledger now records tokens openwolf
+  avoided spending (`saved_tokens`, `saved_by_source`) per session and lifetime;
+  duplicate-read denials (full reads and token-optimizer compressed previews)
+  and bash output condensing are credited net of the notice cost. `wolf_report`
+  exposes `totalSavedTokens` and the dashboard shows saved tokens in its token
+  panels.
+- **Per-turn ledger rows.** Each turn with activity appends one JSONL row to
+  `.dshwolf/ledger/<session>.jsonl` with injected/saved deltas by source,
+  blocked/warned read counts and the harness token-meter snapshot; deltas come
+  from the cumulative ledger, so a plugin reload neither double counts nor
+  drops activity.
+- **Token-optimizer interop.** `wolf_map` results stay verbatim while
+  `dsh-token-optimizer` is active, and duplicate reads whose content was
+  compressed into a `SPILL_ID` are denied with a `retrieve_spill` hint. Both
+  behaviours are gated on the optimizer's archive service and work regardless
+  of hook order.
+
+### Changed
+
+- **Self-use evidence from the token ledger.** `npm run evidence -- --version
+  vX.Y.Z` reads only `.dshwolf/token-ledger.json` and writes one summary row
+  into `docs/SELF-USE-EVIDENCE.md`; it no longer walks anatomy indexes or hook
+  session files, and archived historical snapshots are left untouched.
+
+### Fixed
+
+- **Watcher cleanup in tests.** Retries ENOTEMPTY cleanup in the scope-boundary
+  test.
+
 ## [0.15.0] — 2026-12-28
 
 ### Added
