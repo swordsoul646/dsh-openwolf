@@ -956,6 +956,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         const agents = ctx.get('agents') as { get?: (id: unknown) => { options?: { model?: string } } | undefined } | undefined
         const agent = agents?.get?.((session as { id?: unknown }).id)
         await brain.recordSessionUsage(sessionId, agent?.options?.model, measured)
+        await brain.flushTurnLedger(sessionId, measured > 0 ? measured : undefined)
       } catch (err: unknown) {
         console.warn(`[dsh-openwolf] ledger upsert failed: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -1097,6 +1098,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     }
   }
 
+  /** Savings accounting is best-effort and must never break a tool call. */
+  const recordSaving = async (brain: WolfBrain, sessionId: string, source: string, tokens: number): Promise<void> => {
+    try {
+      await brain.recordSaving(sessionId, source, tokens)
+    } catch {
+      // ignore accounting failures
+    }
+  }
+
   // ── duplicate-read denial before the read runs (deny mode) ────────────
   ctx.on('tools/pre-execute', async (exec, next) => {
     const root = resolveWorkspace(exec)
@@ -1124,16 +1134,30 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       if (!unchanged) return next()
       if (prev.spillId !== undefined && hasTokenOptimizer()) {
         await brain.updateSession(sessionId, (state) => { state.repeated_reads_blocked += 1 })
+        const reason = `⚡ ${path} was previously read through dsh-token-optimizer and only a compressed preview was delivered. Retrieve the full text with retrieve_spill(spillId="${prev.spillId}", offset=0), or read a specific line range with offset/limit.`
+        await recordSaving(
+          brain,
+          sessionId,
+          'duplicate_read_denied',
+          Math.max(0, prev.tokens - estimateTokens(reason, 'prose')),
+        )
         return {
           kind: 'deny' as const,
-          reason: `⚡ ${path} was previously read through dsh-token-optimizer and only a compressed preview was delivered. Retrieve the full text with retrieve_spill(spillId="${prev.spillId}", offset=0), or read a specific line range with offset/limit.`,
+          reason,
         }
       }
       if (!hadFullRead(prev)) return next()
       await brain.updateSession(sessionId, (state) => { state.repeated_reads_blocked += 1 })
+      const reason = `⚡ ${path} was already read in full this session and is unchanged (~${Math.max(1, prev.tokens)} tokens). Use the content you already have, or read a specific line range with offset/limit.`
+      await recordSaving(
+        brain,
+        sessionId,
+        'duplicate_read_denied',
+        Math.max(0, prev.tokens - estimateTokens(reason, 'prose')),
+      )
       return {
         kind: 'deny' as const,
-        reason: `⚡ ${path} was already read in full this session and is unchanged (~${Math.max(1, prev.tokens)} tokens). Use the content you already have, or read a specific line range with offset/limit.`,
+        reason,
       }
     } catch {
       return next()
@@ -1446,6 +1470,8 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       brainDir: DEFAULT_BRAIN_DIR,
     })
     if (governed.changed) {
+      const brain = await brainOf(root, workspace)
+      if (brain !== null) await recordSaving(brain, sessionId, 'bash_output_governor', governed.savedTokens)
       const replaced = content.map((block) =>
         block.type === 'text' ? { ...block, text: governed.text } : block,
       )

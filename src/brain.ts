@@ -33,7 +33,7 @@
 /** The brain directory name under a workspace root. */
 export const DEFAULT_BRAIN_DIR = '.dshwolf'
 
-import { mkdir, readFile, writeFile, rename, readdir, unlink, stat, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile, rename, readdir, unlink, stat, rm } from 'node:fs/promises'
 import { join, dirname, basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CodeMap, ScopeBoundary } from './types.ts'
@@ -152,6 +152,8 @@ export interface Ledger {
     total_sessions: number
     injected_tokens?: number
     injected_by_source?: Record<string, number>
+    saved_tokens?: number
+    saved_by_source?: Record<string, number>
   }
   sessions: Array<{
     session_id: string
@@ -160,11 +162,48 @@ export interface Ledger {
     estimated_tokens?: number
     injected_tokens?: number
     injected_by_source?: Record<string, number>
+    saved_tokens?: number
+    saved_by_source?: Record<string, number>
     at: string
   }>
 }
 
 const DEFAULT_LEDGER: Ledger = { version: 1, lifetime: { total_sessions: 0 }, sessions: [] }
+
+/** One turn's incremental account row, appended to `.dshwolf/ledger/<session>.jsonl`. */
+export interface TurnLedgerEntry {
+  version: 1
+  session_id: string
+  /** Monotonic row number within this session's JSONL file. */
+  sequence: number
+  at: string
+  /** Tokens openwolf added during this turn. */
+  injected: { tokens: number; by_source: Record<string, number> }
+  /** Tokens openwolf avoided spending during this turn (estimated, net). */
+  saved: { tokens: number; by_source: Record<string, number> }
+  counts: { repeated_reads_blocked: number; repeated_reads_warned: number }
+  /** Harness token-meter snapshot at this turn boundary (not cumulative spend). */
+  measured_tokens?: number
+  /** Running totals, used to compute the next turn's delta after a reload. */
+  cumulative: {
+    injected_tokens: number
+    injected_by_source: Record<string, number>
+    saved_tokens: number
+    saved_by_source: Record<string, number>
+    repeated_reads_blocked: number
+    repeated_reads_warned: number
+  }
+}
+
+function diffBySource(current: Record<string, number>, previous: Record<string, number>): Record<string, number> {
+  const delta: Record<string, number> = {}
+  for (const [source, value] of Object.entries(current)) {
+    if (!Number.isFinite(value)) continue
+    const amount = value - (previous[source] ?? 0)
+    if (amount > 0) delta[source] = amount
+  }
+  return delta
+}
 
 /** One bug-fix record in the buglog. */
 export interface BugRecord {
@@ -743,6 +782,147 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
         ledger.sessions.length,
       )
       await this.writeJSON(join(this.dir, 'token-ledger.json'), ledger)
+    })
+  }
+
+  /** Record tokens openwolf avoided spending (duplicate-read denial, bash condensing). */
+  async recordSaving(sessionId: string, source: string, tokens: number): Promise<void> {
+    if (!Number.isFinite(tokens) || tokens <= 0) return
+    const amount = Math.round(tokens)
+    await this.withLock(async () => {
+      const ledger = await this.readJSON<Ledger>(join(this.dir, 'token-ledger.json'), DEFAULT_LEDGER)
+      if (!Array.isArray(ledger.sessions)) ledger.sessions = []
+      if (ledger.lifetime === undefined) ledger.lifetime = { total_sessions: 0 }
+      const id = sessionId === '' ? 'unknown' : sessionId
+      let session = ledger.sessions.find((s) => s.session_id === id)
+      if (session === undefined) {
+        session = { session_id: id, at: new Date().toISOString() }
+        ledger.sessions.push(session)
+        ledger.lifetime.total_sessions = (ledger.lifetime.total_sessions ?? 0) + 1
+      }
+      session.saved_tokens = (session.saved_tokens ?? 0) + amount
+      session.saved_by_source = { ...(session.saved_by_source ?? {}) }
+      session.saved_by_source[source] = (session.saved_by_source[source] ?? 0) + amount
+      session.at = new Date().toISOString()
+      ledger.lifetime.saved_tokens = (ledger.lifetime.saved_tokens ?? 0) + amount
+      ledger.lifetime.saved_by_source = { ...(ledger.lifetime.saved_by_source ?? {}) }
+      ledger.lifetime.saved_by_source[source] = (ledger.lifetime.saved_by_source[source] ?? 0) + amount
+      if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
+        ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
+      }
+      ledger.lifetime.total_sessions = Math.max(
+        ledger.lifetime.total_sessions ?? 0,
+        ledger.sessions.length,
+      )
+      await this.writeJSON(join(this.dir, 'token-ledger.json'), ledger)
+    })
+  }
+
+  private turnLedgerFilePath(sessionId: string): string {
+    const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'session'
+    const hash = createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
+    return join(this.dir, 'ledger', `${safe}-${hash}.jsonl`)
+  }
+
+  private async readLastTurnLedgerEntry(file: string): Promise<TurnLedgerEntry | undefined> {
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch {
+      return undefined
+    }
+    const lines = text.split(/\r?\n/)
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i]!.trim()
+      if (line === '') continue
+      try {
+        const parsed = JSON.parse(line) as TurnLedgerEntry
+        return parsed !== null && typeof parsed === 'object' ? parsed : undefined
+      } catch {
+        // Ignore a torn tail and look for the previous complete row.
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * Append one incremental turn row to `.dshwolf/ledger/<session>.jsonl`.
+   * Deltas come from the cumulative token ledger and session state, relative
+   * to the last row, so a plugin reload cannot double count or drop activity.
+   * Returns undefined (and writes nothing) when the turn has no activity.
+   */
+  async flushTurnLedger(sessionId: string, measuredTokens?: number): Promise<TurnLedgerEntry | undefined> {
+    const id = sessionId === '' ? 'unknown' : sessionId
+    return this.withLock(async () => {
+      const ledger = await this.readLedger()
+      const row = ledger.sessions.find((s) => s.session_id === id)
+      const session = await this.readSession(id)
+      const file = this.turnLedgerFilePath(id)
+      const previous = await this.readLastTurnLedgerEntry(file)
+      const prev = previous?.cumulative
+
+      const sum = (map: Record<string, number> | undefined): number =>
+        Object.values(map ?? {}).reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0)
+
+      const currentInjectedBySource = row?.injected_by_source ?? {}
+      const currentInjected = row?.injected_tokens ?? sum(currentInjectedBySource)
+      const previousInjected = prev?.injected_tokens ?? 0
+      const injectedBaseline = currentInjected >= previousInjected ? (prev?.injected_by_source ?? {}) : {}
+      const injectedDeltaBySource = diffBySource(currentInjectedBySource, injectedBaseline)
+      let injectedDelta = sum(injectedDeltaBySource)
+      if (injectedDelta === 0 && currentInjected > previousInjected) {
+        injectedDelta = currentInjected - previousInjected
+        if (injectedDelta > 0) injectedDeltaBySource.unknown = injectedDelta
+      }
+
+      const currentSavedBySource = row?.saved_by_source ?? {}
+      const currentSaved = row?.saved_tokens ?? sum(currentSavedBySource)
+      const previousSaved = prev?.saved_tokens ?? 0
+      const savedBaseline = currentSaved >= previousSaved ? (prev?.saved_by_source ?? {}) : {}
+      const savedDeltaBySource = diffBySource(currentSavedBySource, savedBaseline)
+      let savedDelta = sum(savedDeltaBySource)
+      if (savedDelta === 0 && currentSaved > previousSaved) {
+        savedDelta = currentSaved - previousSaved
+        if (savedDelta > 0) savedDeltaBySource.unknown = savedDelta
+      }
+
+      const previousBlocked = prev?.repeated_reads_blocked ?? 0
+      const previousWarned = prev?.repeated_reads_warned ?? 0
+      const blockedDelta = session.repeated_reads_blocked >= previousBlocked
+        ? session.repeated_reads_blocked - previousBlocked
+        : session.repeated_reads_blocked
+      const warnedDelta = session.repeated_reads_warned >= previousWarned
+        ? session.repeated_reads_warned - previousWarned
+        : session.repeated_reads_warned
+
+      const hasActivity = injectedDelta > 0 || savedDelta > 0 || blockedDelta > 0 || warnedDelta > 0
+      if (!hasActivity) return undefined
+
+      const measured = measuredTokens ?? row?.measured_tokens
+      const entry: TurnLedgerEntry = {
+        version: 1,
+        session_id: id,
+        sequence: (previous?.sequence ?? 0) + 1,
+        at: new Date().toISOString(),
+        injected: { tokens: injectedDelta, by_source: injectedDeltaBySource },
+        saved: { tokens: savedDelta, by_source: savedDeltaBySource },
+        counts: {
+          repeated_reads_blocked: blockedDelta,
+          repeated_reads_warned: warnedDelta,
+        },
+        ...(measured !== undefined ? { measured_tokens: measured } : {}),
+        cumulative: {
+          injected_tokens: currentInjected,
+          injected_by_source: currentInjectedBySource,
+          saved_tokens: currentSaved,
+          saved_by_source: currentSavedBySource,
+          repeated_reads_blocked: session.repeated_reads_blocked,
+          repeated_reads_warned: session.repeated_reads_warned,
+        },
+      }
+      await mkdir(dirname(file), { recursive: true })
+      await appendFile(file, `${JSON.stringify(entry)}\n`, 'utf8')
+      return entry
     })
   }
 

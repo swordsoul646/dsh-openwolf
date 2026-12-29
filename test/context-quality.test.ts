@@ -246,6 +246,11 @@ test('bash output governor rewrites a large bash result and preserves the origin
     const { readdir } = await import('node:fs/promises')
     const cacheFiles = await readdir(join(root, '.dshwolf/cache/bash'))
     assert.equal(cacheFiles.length, 1)
+    const ledger = await new WolfBrain(root, '.dshwolf').readLedger()
+    assert.ok((ledger.lifetime.saved_by_source?.bash_output_governor ?? 0) > 0)
+    assert.ok(
+      (ledger.sessions.find((s) => s.session_id === 'bash-agent')?.saved_by_source?.bash_output_governor ?? 0) > 0,
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }

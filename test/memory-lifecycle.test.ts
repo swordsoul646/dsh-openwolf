@@ -58,6 +58,11 @@ async function waitFor(check: () => Promise<boolean>, timeoutMs = 3000): Promise
   throw new Error('timed out waiting for condition')
 }
 
+/** turn/end handlers are async; retry ENOTEMPTY while the ledger flush and lock release finish. */
+async function cleanup(root: string): Promise<void> {
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+}
+
 const OLD_ROWS = Array.from({ length: 6 }, (_, i) => `| 2020-01-01 00:${String(i).padStart(2, '0')} | edit | \`f${i}.ts\` | ok | 1 |`)
 
 async function seedOldMemory(root: string): Promise<WolfBrain> {
@@ -109,7 +114,7 @@ test('buglog auto-archive detects at session start and archives at the first tur
     assert.equal(live.archives[0].count, 3)
     assert.equal((await readdir(join(root, '.dshwolf/archive'))).length, 1)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -139,7 +144,7 @@ test('memory auto-archive detects at session start and archives at the first tur
     assert.equal(live.split('\n').filter((line) => line.startsWith('| 2020-01-01')).length, 2)
     assert.equal((await readdir(join(root, '.dshwolf/archive'))).length, 1)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -161,7 +166,7 @@ test('agent disposal before a turn end does not archive', async () => {
     assert.equal(live.split('\n').filter((line) => line.startsWith('| 2020-01-01')).length, 6)
     await assert.rejects(readdir(join(root, '.dshwolf/archive')))
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -183,7 +188,7 @@ test('memoryAutoArchive=false leaves memory untouched at the first turn end', as
     assert.equal(live.split('\n').filter((line) => line.startsWith('| 2020-01-01')).length, 6)
     await assert.rejects(readdir(join(root, '.dshwolf/archive')))
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -203,7 +208,7 @@ test('manual memoryWriteMode blocks wolf_learn through tools/pre-execute', async
     const search = await call(tools, 'wolf_bug', { search: 'boom' }, agent)
     assert.notEqual(search.isError, true)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -219,7 +224,7 @@ test('approve memoryWriteMode fails closed when no approval answerer exists', as
     const cerebrum = await readFile(join(root, '.dshwolf/cerebrum.md'), 'utf8')
     assert.doesNotMatch(cerebrum, /use tabs/)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
 
@@ -236,6 +241,6 @@ test('manual mode tells the model that memory writes are manual in the digest', 
     assert.match(text, /Memory writes are manual/)
     assert.match(text, /wolf-cli memory add/)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await cleanup(root)
   }
 })
