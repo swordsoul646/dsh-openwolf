@@ -997,6 +997,34 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     }
   }
 
+  /** Extract the SPILL_ID from the tail of a final read result, if TO wrote one. */
+  const tokenOptimizerSpillId = (text: string): string | undefined => {
+    const tail = text.length > 2048 ? text.slice(-2048) : text
+    const match = tail.match(/\[SPILL_ID: (sha256:[a-f0-9]{64}); mode=(?:medium|large); original=\d+; saved=\d+\] Content was trimmed, not lost\. Retrieve the complete original with retrieve_spill\(spillId="(sha256:[a-f0-9]{64})"\)\./)
+    if (match === null || match[1] !== match[2]) return undefined
+    return match[1]
+  }
+
+  const contentText = (content: ReadonlyArray<{ type: string; text?: string }>): string =>
+    content.map((block) => (block.type === 'text' ? block.text ?? '' : '')).join('')
+
+  const pendingSessionWrites = new Map<string, Promise<void>>()
+  /** Serialize TO read-state corrections; the next hook can await them first. */
+  const enqueueSessionWrite = (sessionId: string, task: () => Promise<void>): void => {
+    const previous = pendingSessionWrites.get(sessionId) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(task).catch((err: unknown) => {
+      console.warn(`[dsh-openwolf] session state write failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    pendingSessionWrites.set(sessionId, next)
+    void next.finally(() => {
+      if (pendingSessionWrites.get(sessionId) === next) pendingSessionWrites.delete(sessionId)
+    })
+  }
+  const awaitSessionWrites = async (sessionId: string): Promise<void> => {
+    const pending = pendingSessionWrites.get(sessionId)
+    if (pending !== undefined) await pending
+  }
+
   /**
    * Resolve a tool's file path into a workspace-relative POSIX path, rejecting
    * anything outside the root. The lexical check matches the upstream path
@@ -1088,15 +1116,24 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       const brain = await brainOf(root, workspace)
       if (brain === null) return next()
       const sessionId = agentSessionId(exec.agent)
+      await awaitSessionWrites(sessionId)
       const prev = (await brain.readSession(sessionId)).files_read[path]
-      if (!hadFullRead(prev)) return next()
+      if (prev === undefined) return next()
       const mtimeMs = await readMtimeMs(root, path)
-      const unchanged = prev?.mtimeMs === undefined || (mtimeMs !== undefined && Math.abs(mtimeMs - prev.mtimeMs) < 1)
+      const unchanged = prev.mtimeMs === undefined || (mtimeMs !== undefined && Math.abs(mtimeMs - prev.mtimeMs) < 1)
       if (!unchanged) return next()
+      if (prev.spillId !== undefined && hasTokenOptimizer()) {
+        await brain.updateSession(sessionId, (state) => { state.repeated_reads_blocked += 1 })
+        return {
+          kind: 'deny' as const,
+          reason: `⚡ ${path} was previously read through dsh-token-optimizer and only a compressed preview was delivered. Retrieve the full text with retrieve_spill(spillId="${prev.spillId}", offset=0), or read a specific line range with offset/limit.`,
+        }
+      }
+      if (!hadFullRead(prev)) return next()
       await brain.updateSession(sessionId, (state) => { state.repeated_reads_blocked += 1 })
       return {
         kind: 'deny' as const,
-        reason: `⚡ ${path} was already read in full this session and is unchanged (~${Math.max(1, prev?.tokens ?? 0)} tokens). Use the content you already have, or read a specific line range with offset/limit.`,
+        reason: `⚡ ${path} was already read in full this session and is unchanged (~${Math.max(1, prev.tokens)} tokens). Use the content you already have, or read a specific line range with offset/limit.`,
       }
     } catch {
       return next()
@@ -1210,6 +1247,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         const brain = await brainOf(root, workspace)
         if (brain === null) return decision
         const ranged = isRangedRead(args)
+        await awaitSessionWrites(sessionId)
         const mtimeMs = await readMtimeMs(root, path)
         let entry = fileEntryOf(root, path)
         if (entry === null) {
@@ -1231,7 +1269,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           const prevFull = hadFullRead(prev)
           const unchanged = prev?.mtimeMs === undefined || (mtimeMs !== undefined && Math.abs(mtimeMs - prev.mtimeMs) < 1)
           const repeated = !ranged && prevFull && unchanged
-          if (repeated) {
+          const prevSpillId = prev?.spillId
+          const repeatedOptimizedRead = !ranged && unchanged && prevSpillId !== undefined && hasTokenOptimizer()
+          if (repeatedOptimizedRead) {
+            if (config.duplicateReadMode === 'warn') {
+              session.repeated_reads_warned += 1
+              hintSource = 'duplicate_read_warning'
+              hints.push(`⚡ ${path} was previously read through dsh-token-optimizer and only a compressed preview was delivered. Retrieve the full text with retrieve_spill(spillId="${prevSpillId}", offset=0), or read a specific line range with offset/limit.`)
+            }
+          } else if (repeated) {
             if (config.duplicateReadMode === 'warn') {
               session.repeated_reads_warned += 1
               hintSource = 'duplicate_read_warning'
@@ -1262,11 +1308,13 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
             session.anatomy_misses += 1
           }
           const rangedCount = (prev?.ranged ?? 0) + (ranged ? 1 : 0)
+          const carriedSpillId = ranged ? prevSpillId : undefined
           session.files_read[path] = {
             count: (prev?.count ?? 0) + 1,
             tokens: entry?.tokens ?? prev?.tokens ?? 0,
             first_read: prev?.first_read ?? new Date().toISOString(),
             full: ranged ? prevFull : true,
+            ...(carriedSpillId !== undefined ? { spillId: carriedSpillId } : {}),
             ...(rangedCount > 0 ? { ranged: rangedCount } : {}),
             ...(mtimeMs !== undefined ? { mtimeMs } : {}),
           }
@@ -1286,6 +1334,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       if (config.interceptWrites && (exec.name === 'write' || exec.name === 'edit')) {
         const brain = await brainOf(root, workspace)
         if (brain === null) return decision
+        await awaitSessionWrites(sessionId)
         await brain.updateSession(agentSessionId(exec.agent), (session) => {
           session.files_written.push({ file: path, at: new Date().toISOString() })
           session.edit_counts[path] = (session.edit_counts[path] ?? 0) + 1
@@ -1300,6 +1349,40 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     } catch {
       return decision
     }
+  })
+
+  // ── token-optimizer compressed reads (final outcome observer) ─────────
+  // The read post-execute above may run before or after dsh-token-optimizer
+  // depending on registration order. `tools/result` fires after every
+  // post-execute with the frozen final outcome, so detecting TO's SPILL_ID
+  // marker here is independent of that order. Only the marker is parsed —
+  // openwolf never keeps a copy of the original result text.
+  ctx.on('tools/result', (exec, result) => {
+    if (exec.name !== 'read' || result.isError === true || exec.agent === undefined) return
+    if (!config.interceptReads || !hasTokenOptimizer()) return
+    const args = (exec.arguments ?? {}) as { file_path?: string; offset?: unknown; limit?: unknown }
+    const filePath = args.file_path
+    if (typeof filePath !== 'string' || filePath === '' || isRangedRead(args)) return
+    const spillId = tokenOptimizerSpillId(contentText(result.content))
+    if (spillId === undefined) return
+    const root = resolveWorkspace(exec)
+    const sessionId = agentSessionId(exec.agent)
+    enqueueSessionWrite(sessionId, async () => {
+      const workspace = await workspaceInfoOf(root, sessionId)
+      if (!workspaceEnabled(root, workspace?.id)) return
+      const path = await trackablePath(root, filePath)
+      if (path === null || isSensitiveFile(path)) return
+      if (await isNestedScopePath(root, path)) return
+      if (path.startsWith(`${DEFAULT_BRAIN_DIR}/`)) return
+      const brain = await brainOf(root, workspace)
+      if (brain === null) return
+      await brain.updateSession(sessionId, (state) => {
+        const entry = state.files_read[path]
+        if (entry === undefined) return
+        entry.full = false
+        entry.spillId = spillId
+      })
+    })
   })
 
   // ── instruction re-injection (every N tool calls) ─────────────────────

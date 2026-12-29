@@ -112,6 +112,11 @@ export interface SessionState {
     first_read: string
     /** True once the file has been read in full, not only through a line range. */
     full?: boolean
+    /**
+     * SPILL_ID of the last full-file read when dsh-token-optimizer replaced
+     * the result with a preview; the model has not received the full text.
+     */
+    spillId?: string
     /** Number of ranged (offset/limit) reads recorded for this file. */
     ranged?: number
     /** File mtime at the last recorded read, used to detect external changes. */
@@ -922,6 +927,7 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
           first_read: typeof rec.first_read === 'string' ? rec.first_read : '',
         }
         if (typeof rec.full === 'boolean') item.full = rec.full
+        if (typeof rec.spillId === 'string' && /^sha256:[a-f0-9]{64}$/.test(rec.spillId)) item.spillId = rec.spillId
         if (typeof rec.ranged === 'number') item.ranged = rec.ranged
         if (typeof rec.mtimeMs === 'number') item.mtimeMs = rec.mtimeMs
         files_read[path] = item
