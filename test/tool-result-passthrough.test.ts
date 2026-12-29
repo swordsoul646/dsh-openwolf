@@ -15,25 +15,42 @@ import { WolfBrain } from '../src/brain.ts'
  * pure-text result is replaced by a small marker unless the decision already
  * carries explicit content (its documented downstream-skip guard).
  */
-const optimizer = {
-  name: 'dummy-token-optimizer',
-  inject: ['tools'],
-  apply(ctx: any) {
-    ctx.on('tools/post-execute', async (exec: any, result: any, next: any) => {
-      const decision = await next()
-      if (result.isError === true || decision.kind !== 'accept') return decision
-      if (Object.hasOwn(decision, 'value') || Object.hasOwn(decision, 'content')) return decision
-      if (exec.parent !== undefined || exec.name === 'retrieve_spill') return decision
-      const text = (result.content ?? [])
-        .map((block: any) => (block.type === 'text' ? block.text : ''))
-        .join('')
-      if (text.length < 1200) return decision
-      return { kind: 'accept', content: [{ type: 'text', text: '[SPILL_ID: fake] trimmed' }] }
-    })
-  },
+function transformPlugin(provideService: boolean) {
+  return {
+    name: provideService ? 'dummy-token-optimizer' : 'dummy-compressor',
+    inject: ['tools'],
+    apply(ctx: any) {
+      if (provideService) {
+        ctx.provide('tokenOptimizerArchive', {
+          spillIdFor: () => `sha256:${'0'.repeat(64)}`,
+          has: async () => false,
+          retrieve: async () => undefined,
+        })
+      }
+      ctx.on('tools/post-execute', async (exec: any, result: any, next: any) => {
+        const decision = await next()
+        if (result.isError === true || decision.kind !== 'accept') return decision
+        if (Object.hasOwn(decision, 'value') || Object.hasOwn(decision, 'content')) return decision
+        if (exec.parent !== undefined || exec.name === 'retrieve_spill') return decision
+        const text = (result.content ?? [])
+          .map((block: any) => (block.type === 'text' ? block.text : ''))
+          .join('')
+        if (text.length < 1200) return decision
+        return { kind: 'accept', content: [{ type: 'text', text: '[SPILL_ID: fake] trimmed' }] }
+      })
+    },
+  }
 }
 
-async function mount(root: string, order: 'openwolf-first' | 'optimizer-first', config: Record<string, unknown> = {}) {
+const optimizer = transformPlugin(true)
+const plainCompressor = transformPlugin(false)
+
+async function mount(
+  root: string,
+  order: 'openwolf-first' | 'optimizer-first',
+  config: Record<string, unknown> = {},
+  other: any = optimizer,
+) {
   const app = new Context()
   app.plugin(SystemPrompt)
   app.plugin(ToolRuntime)
@@ -45,9 +62,9 @@ async function mount(root: string, order: 'openwolf-first' | 'optimizer-first', 
   }
   if (order === 'openwolf-first') {
     app.plugin(openwolf, wolfConfig)
-    app.plugin(optimizer)
+    app.plugin(other)
   } else {
-    app.plugin(optimizer)
+    app.plugin(other)
     app.plugin(openwolf, wolfConfig)
   }
   let tools: any
@@ -141,6 +158,17 @@ test('other large tool results still go through the optimizer policy', async () 
       async execute() { return 'x'.repeat(3000) },
     }))
     const result = await call(tools, 'big_text', {}, agentOf('other', root))
+    assert.match(resultText(result), /\[SPILL_ID: fake\]/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('without tokenOptimizerArchive, wolf_map is not claimed', async () => {
+  const root = await makeWorkspace('openwolf-map-no-to-')
+  try {
+    const { tools } = await mount(root, 'openwolf-first', {}, plainCompressor)
+    const result = await call(tools, 'wolf_map', { maxBytes: 16384 }, agentOf('map-no-to', root))
     assert.match(resultText(result), /\[SPILL_ID: fake\]/)
   } finally {
     await rm(root, { recursive: true, force: true })

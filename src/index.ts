@@ -987,6 +987,16 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const hadFullRead = (prev: { full?: boolean; ranged?: number } | undefined): boolean =>
     prev !== undefined && (prev.full === true || (prev.full === undefined && (prev.ranged ?? 0) === 0))
 
+  /** dsh-token-optimizer is active when its public archive service is mounted. */
+  const hasTokenOptimizer = (): boolean => {
+    try {
+      const service = ctx.get('tokenOptimizerArchive' as never) as unknown
+      return service !== undefined && service !== null
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Resolve a tool's file path into a workspace-relative POSIX path, rejecting
    * anything outside the root. The lexical check matches the upstream path
@@ -1127,7 +1137,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   const verbatimResultTools = new Set(['wolf_map'])
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = (await next()) as PostToolDecision
-    if (!verbatimResultTools.has(exec.name)) return decision
+    if (!verbatimResultTools.has(exec.name) || !hasTokenOptimizer()) return decision
     if (decision.kind !== 'accept' || result.isError === true) return decision
     // An accept decision carries either `content` or `value`, never both.
     // Leave a structured value alone (the optimizer skips it already) and
