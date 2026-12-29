@@ -326,8 +326,16 @@ if (loader !== undefined) {
         noWorkspaces: '还没有已注册的 DSH 工作区。请先在侧栏添加工作区。',
         disabled: '未启用',
         updated: '更新于 {time}',
+        'tab.tokens': 'Tokens',
+        'tab.health': '上下文健康',
+        'tab.anatomy': 'Anatomy',
+        'tab.activity': '活动',
+        'tab.bugs': 'Bugs',
         'section.tokens': 'Tokens',
         'section.health': '上下文健康',
+        'section.anatomy': 'Anatomy',
+        'section.activity': '活动时间线',
+        'section.bugs': 'Bug 记录',
         'label.workspace': '工作区',
         'label.sessions': '会话数',
         'label.measured': '实测 token',
@@ -376,8 +384,16 @@ if (loader !== undefined) {
         noWorkspaces: 'No DSH workspace is registered yet. Add one in the sidebar first.',
         disabled: 'disabled',
         updated: 'Updated {time}',
+        'tab.tokens': 'Tokens',
+        'tab.health': 'Context health',
+        'tab.anatomy': 'Anatomy',
+        'tab.activity': 'Activity',
+        'tab.bugs': 'Bugs',
         'section.tokens': 'Tokens',
         'section.health': 'Context health',
+        'section.anatomy': 'Anatomy',
+        'section.activity': 'Activity timeline',
+        'section.bugs': 'Bugs',
         'label.workspace': 'Workspace',
         'label.sessions': 'Sessions',
         'label.measured': 'Measured tokens',
@@ -487,6 +503,20 @@ if (loader !== undefined) {
         .ow-dash-btn:disabled { opacity: .5; cursor: default; }
         .ow-dash-updated { color: var(--dsw-alias-label-tertiary); font-size: 12px; }
         .ow-dash-workspace { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+        .ow-dash-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+        .ow-dash-tab { border: 1px solid transparent; background: transparent; color: var(--dsw-alias-label-secondary); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+        .ow-dash-tab:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+        .ow-dash-tab.active { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary); font-weight: 600; }
+        .ow-dash-pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.55; color: var(--dsw-alias-label-secondary); }
+        .ow-dash-activity, .ow-dash-bugs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+        .ow-dash-activity-row, .ow-dash-bug { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); }
+        .ow-dash-activity-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        .ow-dash-activity-time { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
+        .ow-dash-activity-action { color: var(--dsw-alias-label-primary); font-weight: 600; font-size: 12px; }
+        .ow-dash-activity-files { margin-top: 3px; color: var(--dsw-alias-label-secondary); font-size: 11px; overflow-wrap: anywhere; }
+        .ow-dash-activity-meta, .ow-dash-bug-meta { margin-top: 3px; color: var(--dsw-alias-label-tertiary); font-size: 11px; overflow-wrap: anywhere; }
+        .ow-dash-bug-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; overflow-wrap: anywhere; }
+        .ow-dash-bug-fix { margin-top: 4px; color: var(--dsw-alias-label-primary); font-size: 12px; overflow-wrap: anywhere; }
         .ow-dash-error { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; color: var(--dsw-alias-state-error-primary); }
         .ow-dash-empty { color: var(--dsw-alias-label-tertiary); }
         .ow-dash-section { border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 14px; margin-bottom: 14px; }
@@ -1065,21 +1095,83 @@ if (loader !== undefined) {
                 }),
                 h('circle', { cx: 8, cy: 8, r: 1.8, fill: 'currentColor' }))
             }
-      
-            /** Main-panel dashboard: tokens and context health for one workspace. */
+
+      const DASH_TABS = ['tokens', 'health', 'anatomy', 'activity', 'bugs']
+
+      /** Fetch one dashboard tab's data for a resolved workspace. */
+      async function fetchDashboardTab(tab, query) {
+        if (tab === 'tokens') return { key: 'tokens', value: await dashboardFetchJson('/openwolf/api/report' + query) }
+        if (tab === 'health') return { key: 'health', value: await dashboardFetchJson('/openwolf/api/context-health' + query) }
+        if (tab === 'anatomy') return { key: 'anatomy', value: await dashboardFetchJson('/openwolf/api/anatomy' + query) }
+        if (tab === 'activity') return { key: 'activity', value: await dashboardFetchJson('/openwolf/api/activity' + query) }
+        return { key: 'bugs', value: await dashboardFetchJson('/openwolf/api/bugs' + query) }
+      }
+
+      function renderDashboardAnatomy(t, anatomy) {
+        const markdown = typeof anatomy?.markdown === 'string' ? anatomy.markdown : ''
+        return h('section', { className: 'ow-dash-section' },
+          h('h2', { className: 'ow-dash-section-title' }, t('section.anatomy')),
+          markdown.trim() === ''
+            ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
+            : h('pre', { className: 'ow-dash-pre' }, markdown))
+      }
+
+      function renderDashboardActivity(t, activity) {
+        const rows = Array.isArray(activity?.rows) ? activity.rows.slice(-50).reverse() : []
+        return h('section', { className: 'ow-dash-section' },
+          h('h2', { className: 'ow-dash-section-title' }, t('section.activity')),
+          rows.length === 0
+            ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
+            : h('ul', { className: 'ow-dash-activity' }, rows.map((row, index) => h('li', { key: index, className: 'ow-dash-activity-row' },
+                h('div', { className: 'ow-dash-activity-head' },
+                  h('span', { className: 'ow-dash-activity-time' }, row.time),
+                  h('span', { className: 'ow-dash-activity-action' }, row.action)),
+                h('div', { className: 'ow-dash-activity-files' }, row.files),
+                h('div', { className: 'ow-dash-activity-meta' },
+                  row.outcome + (row.tokens && row.tokens !== '0' ? ' · ' + row.tokens + ' tok' : ''))))))
+      }
+
+      function renderDashboardBugs(t, bugs) {
+        const items = Array.isArray(bugs?.bugs) ? bugs.bugs.slice().reverse() : []
+        return h('section', { className: 'ow-dash-section' },
+          h('h2', { className: 'ow-dash-section-title' }, t('section.bugs') + ' (' + items.length + ')'),
+          items.length === 0
+            ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
+            : h('ul', { className: 'ow-dash-bugs' }, items.map((bug, index) => h('li', { key: bug.id ?? index, className: 'ow-dash-bug' },
+                h('div', { className: 'ow-dash-bug-error' }, bug.error_message),
+                h('div', { className: 'ow-dash-bug-fix' }, '→ ' + bug.fix),
+                bug.file ? h('div', { className: 'ow-dash-bug-meta' }, bug.file) : null,
+                bug.at ? h('div', { className: 'ow-dash-bug-meta' }, dashTime(bug.at)) : null))))
+      }
+
+      function renderDashboardTab(t, tab, value) {
+        if (tab === 'tokens') return renderDashboardTokens(t, value)
+        if (tab === 'health') return renderDashboardHealth(t, value)
+        if (tab === 'anatomy') return renderDashboardAnatomy(t, value)
+        if (tab === 'activity') return renderDashboardActivity(t, value)
+        return renderDashboardBugs(t, value)
+      }
+
+
+            /** Right-sidebar dashboard tab: tokens, health, anatomy, activity, bugs. */
       function DashboardPanel(props) {
         const t = props.t
         const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
         const [workspace, setWorkspace] = React.useState(null)
         const [report, setReport] = React.useState(null)
         const [health, setHealth] = React.useState(null)
+        const [anatomy, setAnatomy] = React.useState(null)
+        const [activity, setActivity] = React.useState(null)
+        const [bugs, setBugs] = React.useState(null)
         const [error, setError] = React.useState('')
         const [loading, setLoading] = React.useState(true)
         const [updatedAt, setUpdatedAt] = React.useState('')
+        const [activeTab, setActiveTab] = React.useState('tokens')
         const inflight = React.useRef(false)
         const seq = React.useRef(0)
+        const lastSession = React.useRef(sessionId)
 
-        async function load(showLoading, force) {
+        async function load(showLoading, force, tab) {
           if (!force && inflight.current) return
           const mySeq = ++seq.current
           inflight.current = true
@@ -1099,18 +1191,21 @@ if (loader !== undefined) {
             if (current === undefined) {
               setReport(null)
               setHealth(null)
+              setAnatomy(null)
+              setActivity(null)
+              setBugs(null)
               setError('')
               setUpdatedAt(new Date().toLocaleTimeString())
               return
             }
             const query = '?workspaceId=' + encodeURIComponent(current.id)
-            const [nextReport, nextHealth] = await Promise.all([
-              dashboardFetchJson('/openwolf/api/report' + query),
-              dashboardFetchJson('/openwolf/api/context-health' + query),
-            ])
+            const result = await fetchDashboardTab(tab, query)
             if (mySeq !== seq.current) return
-            setReport(nextReport)
-            setHealth(nextHealth)
+            if (result.key === 'tokens') setReport(result.value)
+            else if (result.key === 'health') setHealth(result.value)
+            else if (result.key === 'anatomy') setAnatomy(result.value)
+            else if (result.key === 'activity') setActivity(result.value)
+            else setBugs(result.value)
             setError('')
             setUpdatedAt(new Date().toLocaleTimeString())
           } catch (err) {
@@ -1125,22 +1220,45 @@ if (loader !== undefined) {
         }
 
         React.useEffect(() => {
-          void load(true, true)
-        }, [sessionId])
+          const sessionChanged = lastSession.current !== sessionId
+          lastSession.current = sessionId
+          if (sessionChanged) {
+            setReport(null)
+            setHealth(null)
+            setAnatomy(null)
+            setActivity(null)
+            setBugs(null)
+          }
+          const cached = sessionChanged
+            ? null
+            : activeTab === 'tokens' ? report
+              : activeTab === 'health' ? health
+                : activeTab === 'anatomy' ? anatomy
+                  : activeTab === 'activity' ? activity
+                    : bugs
+          setError('')
+          void load(cached === null, true, activeTab)
+        }, [sessionId, activeTab])
 
         React.useEffect(() => {
           const timer = setInterval(() => {
-            if (!document.hidden) void load(false, false)
+            if (!document.hidden && activeTab !== 'anatomy') void load(false, false, activeTab)
           }, 30000)
           const onVisible = () => {
-            if (!document.hidden) void load(false, false)
+            if (!document.hidden && activeTab !== 'anatomy') void load(false, false, activeTab)
           }
           document.addEventListener('visibilitychange', onVisible)
           return () => {
             clearInterval(timer)
             document.removeEventListener('visibilitychange', onVisible)
           }
-        }, [sessionId])
+        }, [sessionId, activeTab])
+
+        const activeValue = activeTab === 'tokens' ? report
+          : activeTab === 'health' ? health
+            : activeTab === 'anatomy' ? anatomy
+              : activeTab === 'activity' ? activity
+                : bugs
 
         return h('div', { className: 'ow-dash' },
           h('style', null, DASH_CSS),
@@ -1153,19 +1271,25 @@ if (loader !== undefined) {
               h('button', {
                 type: 'button',
                 className: 'ow-dash-btn',
-                onClick: () => { void load(false, true) },
+                onClick: () => { void load(false, true, activeTab) },
                 disabled: loading || inflight.current,
               }, t('refresh')),
               updatedAt !== '' ? h('span', { className: 'ow-dash-updated' }, t('updated', { time: updatedAt })) : null)),
-          error !== ''
-            ? h('p', { className: 'ow-dash-error', role: 'alert' }, error)
-            : workspace === null
-              ? h('p', { className: 'ow-dash-empty' }, loading ? t('loading') : t('noWorkspaces'))
-              : loading && report === null
-                ? h('p', { className: 'ow-dash-empty' }, t('loading'))
-                : null,
-          report !== null ? renderDashboardTokens(t, report) : null,
-          health !== null ? renderDashboardHealth(t, health) : null)
+          h('div', { className: 'ow-dash-tabs', role: 'tablist' },
+            DASH_TABS.map((tab) => h('button', {
+              key: tab,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': activeTab === tab,
+              className: 'ow-dash-tab' + (activeTab === tab ? ' active' : ''),
+              onClick: () => { setActiveTab(tab) },
+            }, t('tab.' + tab)))),
+          error !== '' ? h('p', { className: 'ow-dash-error', role: 'alert' }, error) : null,
+          workspace === null
+            ? (error === '' ? h('p', { className: 'ow-dash-empty' }, loading ? t('loading') : t('noWorkspaces')) : null)
+            : activeValue === null
+              ? (error === '' ? h('p', { className: 'ow-dash-empty' }, t('loading')) : null)
+              : renderDashboardTab(t, activeTab, activeValue))
       }
       
 

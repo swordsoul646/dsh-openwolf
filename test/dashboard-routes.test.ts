@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { registerDashboardRoutes, type DashboardRouteHost, type DashboardWorkspace } from '../src/dashboard-routes.ts'
@@ -70,8 +70,12 @@ test('dashboard routes serve the workspace list and report data', async () => {
   try {
     const brain = new WolfBrain(dir, '.dshwolf')
     await brain.ensure()
+    await mkdir(join(dir, 'src'), { recursive: true })
+    await writeFile(join(dir, 'src/app.ts'), 'export function app() { return 1 }\n')
     await brain.recordSessionUsage('sess-1', 'deepseek-v4-flash', 12345)
     await brain.recordSaving('sess-1', 'duplicate_read_denied', 400)
+    await brain.appendMemory('edit', ['src/app.ts'], 'ok', 12)
+    await brain.logBug('fixture error', 'fixture fix', 'src/app.ts')
     const workspaces: DashboardWorkspace[] = [
       { id: 'ws-enabled', title: 'Enabled', root: dir, folders: [dir], enabled: true },
       { id: 'ws-disabled', title: 'Disabled', root: dir, folders: [dir], enabled: false },
@@ -83,7 +87,7 @@ test('dashboard routes serve the workspace list and report data', async () => {
     }
     const app = harness(host)
     try {
-      assert.equal(app.routes.size, 3)
+      assert.equal(app.routes.size, 6)
       for (const route of app.routes.values()) {
         assert.equal(route.kind, 'exact')
         assert.equal(route.auth, 'required')
@@ -124,6 +128,21 @@ test('dashboard routes serve the workspace list and report data', async () => {
       assert.equal(health.body.budgets.digestTokens, 1500)
       assert.equal(health.body.injection.measuredTokens, 12345)
       assert.equal(health.body.sessions.total, 1)
+
+      const anatomy = await app.call('GET', '/openwolf/api/anatomy?workspaceId=ws-enabled')
+      assert.equal(anatomy.status, 200)
+      assert.match(anatomy.body.markdown, /src\/app\.ts/)
+
+      const activity = await app.call('GET', '/openwolf/api/activity?workspaceId=ws-enabled')
+      assert.equal(activity.status, 200)
+      assert.ok(activity.body.rows.length >= 1)
+      assert.equal(activity.body.rows.at(-1).action, 'edit')
+      assert.match(activity.body.rows.at(-1).files, /src\/app\.ts/)
+
+      const bugs = await app.call('GET', '/openwolf/api/bugs?workspaceId=ws-enabled')
+      assert.equal(bugs.status, 200)
+      assert.equal(bugs.body.bugs.length, 1)
+      assert.equal(bugs.body.bugs[0].error_message, 'fixture error')
 
       const disabled = await app.call('GET', '/openwolf/api/report?workspaceId=ws-disabled')
       assert.equal(disabled.status, 403)

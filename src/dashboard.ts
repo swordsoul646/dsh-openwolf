@@ -432,6 +432,44 @@ function scanOptions(): ScanOptions {
   }
 }
 
+/** Anatomy markdown shared by the standalone dashboard and the DSH panel route. */
+export async function dashboardAnatomyData(brain: WolfBrain) {
+  // Incremental: reuse the durable index, re-analyze only drifted files.
+  const index = await brain.readAnatomyIndex()
+  let map: CodeMap
+  if (index !== null && index.files.length > 0) {
+    map = (await refreshMapFromIndex(brain.root, index, scanOptions())).map
+  } else {
+    map = await scanCodebase(brain.root, scanOptions())
+  }
+  return { markdown: brain.renderAnatomy(map) }
+}
+
+/** Activity rows parsed from memory.md for the dashboard timeline. */
+export async function dashboardActivityData(brain: WolfBrain) {
+  const markdown = await brain.readText(`${brain.dir}/memory.md`)
+  const rows: Array<{ time: string; action: string; files: string; outcome: string; tokens: string }> = []
+  for (const line of markdown.split(/\r?\n/)) {
+    const parts = line.split('|').map((s) => s.trim())
+    if (parts.length >= 6 && /^\d{4}-\d{2}-\d{2}/.test(parts[1] ?? '')) {
+      rows.push({
+        time: parts[1] ?? '',
+        action: parts[2] ?? '',
+        files: parts[3] ?? '',
+        outcome: parts[4] ?? '',
+        tokens: parts[5] ?? '',
+      })
+    }
+  }
+  return { rows }
+}
+
+/** Recent buglog entries for the dashboard bug list. */
+export async function dashboardBugsData(brain: WolfBrain) {
+  const log = await brain.readBuglog()
+  return { bugs: log.bugs.slice(-50) }
+}
+
 /** The dashboard server handle. */
 export interface DashboardServer {
   port: number
@@ -549,19 +587,10 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
         })
       }
       if (pathname === '/api/anatomy') {
-        // Incremental: reuse the durable index, re-analyze only drifted files.
-        const index = await brain.readAnatomyIndex()
-        let map: CodeMap
-        if (index !== null && index.files.length > 0) {
-          map = (await refreshMapFromIndex(brain.root, index, scanOptions())).map
-        } else {
-          map = await scanCodebase(brain.root, scanOptions())
-        }
-        return respond(200, { markdown: brain.renderAnatomy(map) })
+        return respond(200, await dashboardAnatomyData(brain))
       }
       if (pathname === '/api/bugs') {
-        const log = await brain.readBuglog()
-        return respond(200, { bugs: log.bugs.slice(-50) })
+        return respond(200, await dashboardBugsData(brain))
       }
       if (pathname === '/api/memory') {
         return respond(200, { markdown: await brain.readText(`${brain.dir}/memory.md`) })

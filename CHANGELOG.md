@@ -10,11 +10,13 @@ promoted to `latest` when verified. Version history follows
 ### Added
 
 - **In-app side-panel dashboard.** The DSH client half now registers an
-  OpenWolf tab in the right side panel's guide, showing Tokens and Context
-  health for the current session's workspace. The host exposes the same
-  report/health data on same-origin `/openwolf/api/*` routes on DSH's own web
-  server (owner-authenticated, no extra port or token). The standalone
-  `dshwolf dashboard` server and its full panel set remain unchanged.
+  OpenWolf tab in the right side panel's guide. Its tabs cover Tokens, Context
+  health, Anatomy, Activity, and Bugs for the current session's workspace. The
+  host exposes the same data on same-origin
+  `/openwolf/api/{workspaces,report,context-health,anatomy,activity,bugs}`
+  routes on DSH's own web server (owner-authenticated, no extra port or
+  token). The standalone `dshwolf dashboard` server and its remaining panels
+  (overview, handoff, cron) remain unchanged.
 
 ## [0.16.0] — 2026-12-29
 

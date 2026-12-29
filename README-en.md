@@ -280,8 +280,8 @@ right side panel's Start guide. It follows the current session's workspace and
 shows Tokens and Context health; data comes from same-origin `/openwolf/api/*`
 routes on DSH's own web server, using the DSH session instead of a separate
 token. The CLI `dshwolf dashboard` / `daemon` remains for terminal or external
-use. The embedded tab currently covers Tokens and Context health; anatomy,
-activity, cron and bugs stay in the CLI dashboard.
+use. The embedded tab covers Tokens, Context health, Anatomy, Activity, and
+Bugs; cron, handoff and the remaining panels stay in the CLI dashboard.
 
 ## Commands
 

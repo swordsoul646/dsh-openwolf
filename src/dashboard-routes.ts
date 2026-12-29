@@ -10,7 +10,13 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WolfBrain } from './brain.ts'
-import { dashboardContextHealthData, dashboardReportData } from './dashboard.ts'
+import {
+  dashboardActivityData,
+  dashboardAnatomyData,
+  dashboardBugsData,
+  dashboardContextHealthData,
+  dashboardReportData,
+} from './dashboard.ts'
 
 /** One workspace visible to the sidebar dashboard. */
 export interface DashboardWorkspace {
@@ -139,15 +145,18 @@ export function registerDashboardRoutes(ctx: DashboardRouteContext, host: Dashbo
     }
   })
 
-  route(`${API_BASE}/report`, async (url) => {
-    const target = await resolveWorkspace(host, url)
-    if (isRouteResult(target)) return target
-    return { status: 200, body: await dashboardReportData(target.brain) }
-  })
+  /** One workspace-scoped data route; the target resolves by sessionId or workspaceId. */
+  const dataRoute = (name: string, load: (brain: WolfBrain) => Promise<unknown>): void => {
+    route(`${API_BASE}/${name}`, async (url) => {
+      const target = await resolveWorkspace(host, url)
+      if (isRouteResult(target)) return target
+      return { status: 200, body: await load(target.brain) }
+    })
+  }
 
-  route(`${API_BASE}/context-health`, async (url) => {
-    const target = await resolveWorkspace(host, url)
-    if (isRouteResult(target)) return target
-    return { status: 200, body: await dashboardContextHealthData(target.brain) }
-  })
+  dataRoute('report', dashboardReportData)
+  dataRoute('context-health', dashboardContextHealthData)
+  dataRoute('anatomy', dashboardAnatomyData)
+  dataRoute('activity', dashboardActivityData)
+  dataRoute('bugs', dashboardBugsData)
 }

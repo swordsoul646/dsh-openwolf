@@ -244,8 +244,8 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 标签页，跟随当前会话的工作区显示 Tokens 与上下文健康；数据由 DSH 自身 Web 服务
 上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，不再需要单独的 token。
 CLI 的 `dshwolf dashboard` / `daemon` 仍然保留，适合终端或外链访问。内嵌标签页
-目前提供 Tokens 与上下文健康两块；anatomy / activity / cron / bugs 等面板仍在
-CLI 仪表盘里。
+提供 Tokens、上下文健康、Anatomy、活动、Bugs 五个标签；cron、handoff 等面板
+仍在 CLI 仪表盘里。
 
 ## 命令
 

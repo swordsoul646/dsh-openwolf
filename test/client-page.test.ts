@@ -119,6 +119,10 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   const panelJson = JSON.stringify(dashboardPanel.component({ t: (key: string) => key, sessionId: 'sess-1' }))
   assert.match(panelJson, /ow-dash/)
   assert.match(panelJson, /loading/)
+  assert.equal((panelJson.match(/"role":"tab"/g) ?? []).length, 5, 'all dashboard tabs render')
+  assert.match(panelJson, /tab\.anatomy/)
+  assert.match(panelJson, /tab\.activity/)
+  assert.match(panelJson, /tab\.bugs/)
 
   const tree = card.component({
     node: { name: 'wolf-cli', args: ' status', outcome: { kind: 'success', text: 'brain: ok\n[stderr] warn' } },
