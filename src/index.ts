@@ -1110,6 +1110,38 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     return { kind: 'ask' as const, reason: gate.reason, displayReason: gate.displayReason }
   })
 
+  // ── own-tool results stay verbatim (token-optimizer passthrough) ──────
+  // dsh-token-optimizer compresses large successful pure-text results, but
+  // its post-execute policy explicitly skips a decision that already carries
+  // its own `content`. Claiming our model-facing result by returning it as
+  // explicit content therefore keeps it intact regardless of hook order:
+  // openwolf currently registers before the optimizer, so the optimizer
+  // compresses first and this listener restores `result.content` on the way
+  // out; if the order is reversed, the explicit content is what the
+  // optimizer's skip guard sees.
+  //
+  // wolf_map is the navigation index — a head/tail preview would drop most
+  // entries, so it is exempt from result compression. Extend this set only
+  // for tools whose complete text is deliberately budgeted by the tool
+  // itself (for example wolf_file's previewBytes).
+  const verbatimResultTools = new Set(['wolf_map'])
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = (await next()) as PostToolDecision
+    if (!verbatimResultTools.has(exec.name)) return decision
+    if (decision.kind !== 'accept' || result.isError === true) return decision
+    // An accept decision carries either `content` or `value`, never both.
+    // Leave a structured value alone (the optimizer skips it already) and
+    // claim the plain-text result with explicit content.
+    if (Object.hasOwn(decision, 'value')) return decision
+    return {
+      kind: 'accept',
+      content: [...result.content],
+      ...(decision.additionalContexts !== undefined
+        ? { additionalContexts: decision.additionalContexts }
+        : {}),
+    }
+  })
+
   // ── read / write interception (tools/post-execute) ────────────────────
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = (await next()) as PostToolDecision
