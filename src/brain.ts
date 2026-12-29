@@ -37,7 +37,6 @@ import { appendFile, mkdir, readFile, writeFile, rename, readdir, unlink, stat, 
 import { join, dirname, basename, isAbsolute, relative } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { CodeMap, ScopeBoundary } from './types.ts'
-import type { CronTask } from './cron.ts'
 import { invalidateBuglogFts, searchBuglogFts } from './buglog-fts.ts'
 import { contentRootHash } from './query.ts'
 
@@ -49,10 +48,6 @@ export interface BrainConfig {
       budgets?: Record<string, number>
       /** Per-state-file token budgets (file name → tokens). */
       state_budgets?: Record<string, number>
-    }
-    dashboard?: {
-      port?: number
-      token?: string
     }
   }
 }
@@ -366,7 +361,6 @@ export class WolfBrain {
             ['config.json', DEFAULT_CONFIG],
             ['buglog.json', { version: 1, bugs: [] }],
             ['token-ledger.json', { version: 1, lifetime: { total_sessions: 0 }, sessions: [] }],
-            ['cron-tasks.json', { version: 1, tasks: [] }],
           ]
       for (const [file, data] of jsonFiles) {
         try {
@@ -928,47 +922,6 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
 
   async readLedger(): Promise<Ledger> {
     return this.readJSON<Ledger>(join(this.dir, 'token-ledger.json'), DEFAULT_LEDGER)
-  }
-
-  // ── cron tasks ────────────────────────────────────────────────────────
-
-  async readCronTasks(): Promise<CronTask[]> {
-    const doc = await this.readJSON<{ version: number; tasks: CronTask[] }>(join(this.dir, 'cron-tasks.json'), { version: 1, tasks: [] })
-    return doc.tasks
-  }
-
-  async writeCronTasks(tasks: CronTask[]): Promise<void> {
-    await this.withLock(async () => {
-      await this.writeJSON(join(this.dir, 'cron-tasks.json'), { version: 1, tasks })
-    })
-  }
-
-  /** Add or replace a task by id. */
-  async upsertCronTask(task: CronTask): Promise<void> {
-    const tasks = await this.readCronTasks()
-    const idx = tasks.findIndex((t) => t.id === task.id)
-    if (idx === -1) tasks.push(task)
-    else tasks[idx] = task
-    await this.writeCronTasks(tasks)
-  }
-
-  async removeCronTask(id: string): Promise<boolean> {
-    const tasks = await this.readCronTasks()
-    const next = tasks.filter((t) => t.id !== id)
-    if (next.length === tasks.length) return false
-    await this.writeCronTasks(next)
-    return true
-  }
-
-  /** Record a task run outcome (last_run + status), bounded history. */
-  async recordCronRun(id: string, status: 'ok' | 'error', detail?: string): Promise<void> {
-    const tasks = await this.readCronTasks()
-    const task = tasks.find((t) => t.id === id)
-    if (task === undefined) return
-    task.last_run = new Date().toISOString()
-    task.last_status = status
-    if (detail !== undefined) task.last_detail = detail.slice(0, 300)
-    await this.writeCronTasks(tasks)
   }
 
   // ── anatomy.md (human-readable index view) ────────────────────────────

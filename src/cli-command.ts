@@ -157,12 +157,6 @@ export function splitWolfCliArgs(rawInput: string): string[] {
   return args
 }
 
-/** Commands that keep running until stopped and would hang a chat command. */
-export function isLongRunningWolfCliCommand(args: readonly string[]): boolean {
-  const command = args[0]
-  return command === 'dashboard' || command === 'serve'
-}
-
 /** Cap CLI output so the session log stays readable. */
 export function clampWolfCliOutput(text: string, maxChars: number = WOLF_CLI_MAX_OUTPUT_CHARS): string {
   if (text.length <= maxChars) return text
@@ -308,12 +302,6 @@ export async function executeWolfCliCommand(options: WolfCliCommandOptions): Pro
   }
   const selection = parsed.selection
   const cleanedArgs = [command, ...selection.args]
-  if (isLongRunningWolfCliCommand(cleanedArgs)) {
-    return {
-      kind: 'error',
-      text: `dshwolf ${cleanedArgs[0]} keeps running until stopped, so it cannot run as a chat command. Run it in a terminal instead: dshwolf ${cleanedArgs.join(' ')}`,
-    }
-  }
   const runTarget = async (
     cwd: string,
     target: { workspaceDataDir: string; workspaceRoot: string } | undefined = undefined,

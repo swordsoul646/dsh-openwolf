@@ -67,7 +67,7 @@
 | 为找一个函数整文件读取 | 符号级提示给出精确行号，`offset`/`limit` 定向读 |
 | 上下文压缩抹掉已做的工作 | PreCompact 快照 + 恢复摘要，工作留在上下文里 |
 | 每个会话从冷提示开始 | 预算封顶的会话摘要带上状态文件索引、已填写的 STATUS、top 3 Do-Not-Repeat、协议与 `always: true` 文件 |
-| 不知道 token 花在哪 | harness token meter 实测 + 实时本地仪表盘 |
+| 不知道 token 花在哪 | harness token meter 实测 + 内置 OpenWolf 仪表盘 |
 
 ---
 
@@ -117,7 +117,7 @@ agent 会执行 `dsh plugin --profile web add @frankrwu/dsh-openwolf`、重启�
 ### 方式 2 —— 独立安装 CLI，再接进 harness
 
 本包也是普通 npm 包：装在任何地方，`dshwolf` CLI 即可独立使用（init /
-scan / status / report / dashboard / cron / backups）：
+scan / status / report / backups）：
 
 ```bash
 npm install -g @frankrwu/dsh-openwolf    # 或项目内：npm install --save-dev @frankrwu/dsh-openwolf
@@ -137,7 +137,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 > 前端——CLI 初始化的内容（地图、STATUS、memory、buglog、账本）正是 harness
 > 读取的内容。但全局 `npm install` 对 harness **不可见**：harness 只解析你
 > profile `dependencies` 里声明的包（已实测：profile `node_modules` 解析不到
-> 全局副本）。两个前端并存——CLI 给人和 cron 用、插件给会话用，共享同一个
+> 全局副本）。两个前端并存——CLI 给人和脚本用、插件给会话用，共享同一个
 > 大脑。profile 接线由 DSH 自己的插件管理负责（`dsh plugin ...` 或
 > Plugins → Add plugin）。
 
@@ -148,11 +148,11 @@ dshwolf harness status                                # 只读查询：哪些 pr
 
 | 领域 | 内容 |
 |---|---|
-| 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
+| 会话内工具 | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` |
 | 自动行为 | 会话开始摘要、重复读警告、符号行号提示、写动作日志、压缩幸存、旧记忆与旧 buglog 自动归档（首轮对话开始检测/结束执行）、STATUS Done 自动归档（wolf_status 写入时）、cerebrum 超限提醒（摘要/wolf_report/status） |
-| CLI 命令 | init · scan · scan --check · status · report · bug search · bug archive · cron · register · update · backups · restore · dashboard · daemon |
+| CLI 命令 | init · scan · scan --check · status · report · bug search · bug archive · register · update · backups · restore |
 | 斜杠命令（DSH 内） | `/wolf-cli <args>`：在会话工作区里直接运行 dshwolf CLI，输出只显示在界面、不进模型上下文 |
-| 仪表盘 | 实时本地面板：token、上下文健康、anatomy、活动、cron |
+| 仪表盘 | 右侧 side panel 的 OpenWolf 标签页：token、上下文健康、anatomy、活动、bugs |
 
 每个命令的用途场景见[命令](#命令)；自我维护机制（什么自动初始化、什么保持
 新鲜、什么时候才需要手动命令）见[初始化与保持新鲜](#初始化与保持新鲜)。
@@ -172,7 +172,7 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | `token-ledger.json` | 实测 token 用量，按会话与 agent 统计 |
 | `hooks/` | 会话状态、扫描状态（git HEAD 钉住）、压缩前快照 |
 | `hooks/sessions/` | 每个会话独立的状态文件（范围读、重复读、预算告警） |
-| `config.json` | 工作区级配置：按 agent 的摘要预算、状态文件预算、dashboard 端口 |
+| `config.json` | 工作区级配置：按 agent 的摘要预算、状态文件预算 |
 | `.gitignore` | 仅在首次创建 `.dshwolf/` 时生成，让 brain 默认保持未跟踪；之后用户修改或删除都不会被改回，团队共享时可直接改写/删除它 |
 | `OPENWOLF.md` | agent 遵循的操作协议 |
 | `cache/` | 可丢弃的派生缓存：Bash 原文、buglog FTS 索引 |
@@ -212,8 +212,6 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | 读写会话交接文档 | `dshwolf status` | `wolf_status` |
 | 更新所有已注册项目（先备份） | `dshwolf update` | — |
 | 从时间戳备份回滚 `.dshwolf/` | `dshwolf restore` | — |
-| 定时无人值守重扫（零 token） | `dshwolf cron add … scan` | `wolf_schedule` |
-
 > **提示**：这些基本都不需要——插件的职责就是让大脑自我维护。只有当你
 > 在 harness 之外改了大量文件（例如一次大 `git pull`）想立刻重建地图时，
 > 才需要跑 `dshwolf scan`。
@@ -230,22 +228,11 @@ dshwolf harness status                                # 只读查询：哪些 pr
 
 ## 仪表盘
 
-```bash
-dshwolf daemon start
-dshwolf dashboard
-```
-
-本地、token 认证的仪表盘：实测 vs 估算 token、上下文健康（扫描新鲜度、钉住的
-git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐文件符号的 anatomy
-浏览器。面板可深链（`/#tokens`）。页面是**实时**的——SSE 流在 brain 文件一变
-就重渲染当前面板，流断开时回退 30s 轮询。
-
-在 DSH 里无需启动端口：插件在右侧 side panel 的「开始」指南里提供 **OpenWolf**
-标签页，跟随当前会话的工作区显示 Tokens 与上下文健康；数据由 DSH 自身 Web 服务
-上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，不再需要单独的 token。
-CLI 的 `dshwolf dashboard` / `daemon` 仍然保留，适合终端或外链访问。内嵌标签页
-提供 Tokens、上下文健康、Anatomy、活动、Bugs 五个标签；cron、handoff 等面板
-仍在 CLI 仪表盘里。
+在 DSH 的右侧 side panel「开始」指南里打开 **OpenWolf** 标签页，跟随当前会话的
+工作区显示 Tokens、上下文健康、Anatomy、活动、Bugs 五个标签；数据由 DSH 自身
+Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，不需要额外端口
+或 token。原独立 Web 仪表盘（`dshwolf dashboard` / `daemon`、SSE）和 cron
+调度已移除。
 
 ## 命令
 
@@ -297,21 +284,9 @@ CLI 的 `dshwolf dashboard` / `daemon` 仍然保留，适合终端或外链访�
 | `dshwolf backups [dir]` | 列出时间戳 `.dshwolf/` 备份 | 看有哪些可回滚 |
 | `dshwolf restore [dir] [tag]` | 从备份恢复 `.dshwolf/`（默认最新） | 实验搞砸之后 |
 
-**调度与服务**
-
-| 命令 | 作用 | 什么时候用 |
-|---|---|---|
-| `dshwolf cron add <name> '<expr>' <scan\|check> [dir]` | 定时零 token 任务（cron 语法、`@daily` 等） | 无人值守刷新：如每晚 `scan` |
-| `dshwolf cron list [dir]` / `dshwolf cron run <id>` / `dshwolf cron remove <id>` | 管理定时任务 | 查看或手动触发任务 |
-| `dshwolf cron enable <id>` / `dshwolf cron disable <id>` | 启用或停用任务 | 临时暂停维护任务 |
-| `dshwolf dashboard [dir]` | 前台运行 Web 仪表盘（`--port` / `--token` / `--token-file`） | 实时查看 token / 上下文 / anatomy |
-| `dshwolf daemon start [dir]` / `dshwolf daemon stop` | 后台守护：仪表盘 + cron 调度 | 不占用终端地常驻仪表盘与定时任务 |
-| `dshwolf daemon status [dir]` | 报告本项目 daemon 是否在运行 | 确认守护进程状态 |
-
 所有命令也以工具形式出现在会话里（`wolf_map`、`wolf_file`、`wolf_refresh`、
 `wolf_scan`、`wolf_init`、`wolf_status`、`wolf_learn`、`wolf_bug`、
-`wolf_report`、`wolf_schedule`）——模型自己能做这一切，CLI 只是给人、脚本和
-cron 用的。
+`wolf_report`）——模型自己能做这一切，CLI 只是给人、脚本用的。
 
 全局项目注册表位于 `$DSH_HOME/data/dsh-openwolf/registry.json`；旧的
 `~/.dsh-wolf-registry.json` 会在首次使用时自动迁移。
@@ -323,14 +298,12 @@ cron 用的。
 /wolf-cli status
 /wolf-cli scan
 /wolf-cli find parser --limit=5
-/wolf-cli cron add nightly '0 * * * *' scan
 /wolf-cli --help
 ```
 
 输出以可展开的卡片显示在界面里（命令头、成功/失败状态、等宽输出，`stderr` 行
 高亮），不进入模型上下文。参数支持单/双引号分组（反斜杠按字面保留，Windows
-路径可直接写）。`dashboard` / `serve` 这类常驻命令会被拒绝，请在终端里运行。除
-`--help` / `--version` 外，命令遵循插件的工作区开关（`enabled` / `workspaceMode` /
+路径可直接写）。除 `--help` / `--version` 外，命令遵循插件的工作区开关（`enabled` / `workspaceMode` /
 `workspaces` / `workspaceIds`）。
 
 `/wolf-cli` 还可以选择治理目标（独立 `dshwolf` 仍只按目录操作）：
@@ -345,7 +318,7 @@ cron 用的。
   `## folder …` / `## workspace …` 分组，单个目标失败不会中断其余目标。
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
-也打印帮助。子命令组也有自己的帮助——`dshwolf cron --help`、`dshwolf daemon --help`、
+也打印帮助。子命令组也有自己的帮助——`dshwolf memory --help`、
 `dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。`wolf` 也可作为
 别名使用。
 
@@ -440,7 +413,7 @@ cron 用的。
 嵌套 scope，跨 scope 的读/写不会被记入父 scope。
 
 单文件夹工作区只用这一层，没有额外的总记忆。文件夹级配置（`token-ledger.json`、
-`cron-tasks.json`、`config.json`）也留在各文件夹的 `.dshwolf/` 里。
+`config.json`）也留在各文件夹的 `.dshwolf/` 里。
 
 ### 工作区级总记忆（多文件夹工作区）
 
@@ -450,7 +423,7 @@ cron 用的。
   始终创建；`never`：关闭。
 - 位置：`$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/`（`STATUS.md`、
   `cerebrum.md`、`buglog.json`、`config.json`；总记忆只创建实际使用的文件，
-  不生成 `memory.md` / `OPENWOLF.md` / `cron-tasks.json` / `workspace.json`。其中
+  不生成 `memory.md` / `OPENWOLF.md` / `workspace.json`。其中
   `STATUS.md` / `cerebrum.md` / `buglog.json` **仅收录与跨文件夹相关的内容**，
   单个 folder 的细节留在该 folder 的 `.dshwolf/`）；会话运行时状态在
   `$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`；可重建缓存（如
@@ -464,7 +437,7 @@ cron 用的。
 
 `sessionDigestBudgetTokens`、`rescanIntervalHours`、`symbolThresholdTokens` 在
 插件设置里配置；`.dshwolf/config.json` 承载按 agent 的 `budgets`、`state_budgets`
-与 `dashboard` 配置。
+配置。
 
 后层可按 `id` 整体覆盖该行，部署方保留自己的默认值。
 
@@ -505,9 +478,6 @@ dshwolf harness clean --write   # 备份 cordis.patch.yml 后删除
 - **多 agent 接线 N/A** —— openwolf 会钩 Claude Code/Codex/
   OpenCode/Gemini/Cursor 等外部 agent；dsh-openwolf 只面向 DeepSeek Harness
   （一个大脑服务所有 DSH 会话与子代理），不把这些 agent 当作宿主。
-- **cron 引擎自研** —— 每次运行 0 token，有意不接 harness 的模型面向调度器
-  （后者每次触发烧一次 LLM 轮次）。
-- **dashboard 是零依赖服务器渲染单页**（面板子集），非 React SPA。
 - **仅根级 `.gitignore`** —— 暂不支持嵌套 `.gitignore` 与 `git check-ignore`
   的精确语义。
 - **读提示随结果到达** —— `tools/post-execute` 把提示附加在结果上下文上；

@@ -75,7 +75,7 @@ English | [中文](README.md)
 | Whole-file reads just to find one function | Symbol-level hints give exact line ranges for `offset`/`limit` reads |
 | Context compaction wipes what the session did | A PreCompact snapshot and restore keep the work in context |
 | Every session starts from a cold prompt | A budget-capped session digest carries the state-file index, filled STATUS, top 3 Do-Not-Repeat rules, the protocol, and `always: true` files |
-| No idea where your tokens went | Usage measured from the harness token meter, plus a live local dashboard |
+| No idea where your tokens went | Usage measured from the harness token meter, plus the built-in OpenWolf dashboard |
 
 ---
 
@@ -137,8 +137,7 @@ agent understands intent, not exact phrasing.)
 ### Way 2 — Install the CLI standalone, then wire it into the harness
 
 The package is also a plain npm package: install it anywhere and the
-`dshwolf` CLI works on its own (init / scan / status / report / dashboard /
-cron / backups):
+`dshwolf` CLI works on its own (init / scan / status / report / backups):
 
 ```bash
 npm install -g @frankrwu/dsh-openwolf    # or: npm install --save-dev @frankrwu/dsh-openwolf in a project
@@ -161,7 +160,7 @@ dshwolf harness status                                # read-only: which profile
 > `npm install` is invisible to the harness: it only resolves packages
 > declared in your profile's `dependencies` (verified: a global copy is *not*
 > resolvable from the profile's `node_modules`). Both frontends work side by
-> side — CLI for humans and cron, plugin for sessions, one shared brain. Profile
+> side — CLI for humans and scripts, plugin for sessions, one shared brain. Profile
 > wiring is done by DSH's own plugin management (`dsh plugin ...` or
 > Plugins → Add plugin).
 
@@ -173,11 +172,11 @@ that path.
 
 | Area | What's there |
 |---|---|
-| In-session tools | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` · `wolf_schedule` |
+| In-session tools | `wolf_map` · `wolf_file` · `wolf_refresh` · `wolf_scan` · `wolf_init` · `wolf_status` · `wolf_learn` · `wolf_bug` · `wolf_report` |
 | Automatic behavior | session-start digest, repeated-read warnings, symbol line-range hints, write action log, compaction survival, old-memory and old-buglog auto-archive (checked at first-turn start, run at first-turn end), STATUS Done auto-archive (on wolf_status write), cerebrum over-budget reminder (digest/wolf_report/status) |
-| CLI commands | init · scan · scan --check · status · report · bug search · cron · register · update · backups · restore · dashboard · daemon |
+| CLI commands | init · scan · scan --check · status · report · bug search · register · update · backups · restore |
 | Slash command (in DSH) | `/wolf-cli <args>`: run the dshwolf CLI in the session workspace; output stays in the UI and never enters model context |
-| Dashboard | live local panel: tokens, context health, anatomy, activity, cron |
+| Dashboard | OpenWolf tab in the right side panel: tokens, context health, anatomy, activity, bugs |
 
 Every command is described with a use case in [Commands](#commands), and the
 self-maintenance story (what initializes, what stays fresh, when you actually
@@ -198,7 +197,7 @@ The first scan creates a `.dshwolf/` directory in your workspace (the name is fi
 | `token-ledger.json` | Measured token usage, per session and per agent |
 | `hooks/` | Session state, scan state (git HEAD pin), precompact snapshots |
 | `hooks/sessions/` | Per-session state files (ranged reads, duplicate reads, budget warnings) |
-| `config.json` | Workspace-level config: per-agent digest budgets, state-file budgets, dashboard port |
+| `config.json` | Workspace-level config: per-agent digest budgets, state-file budgets |
 | `.gitignore` | Generated only when the `.dshwolf/` directory is first created so the brain stays untracked by default; a user-edited or deliberately removed `.gitignore` is never rewritten, so teams can share the brain directly |
 | `OPENWOLF.md` | The operating protocol your agents follow |
 | `cache/` | Disposable derived caches: Bash originals, buglog FTS index |
@@ -242,8 +241,6 @@ as tools inside a session):
 | Write/read the session handoff doc | `dshwolf status` | `wolf_status` |
 | Update every registered project (with backup first) | `dshwolf update` | — |
 | Roll back `.dshwolf/` from a timestamped backup | `dshwolf restore` | — |
-| Schedule unattended rescans (zero token) | `dshwolf cron add … scan` | `wolf_schedule` |
-
 > **Tip**: you rarely need any of this — the plugin's job is to make the
 > brain self-maintaining. Run `dshwolf scan` only when you changed many files
 > outside the harness (e.g. a big `git pull`) and want the map rebuilt
@@ -263,25 +260,12 @@ Two skills register into the harness skill catalog:
 
 ## Dashboard
 
-```bash
-dshwolf daemon start
-dshwolf dashboard
-```
-
-A local, token-authenticated dashboard: measured vs estimated tokens,
-context health (scan freshness, pinned git HEAD, digest budget), session
-handoff, live activity, cron control, and the anatomy browser with per-file
-symbols. Panels are deep-linkable (`/#tokens`). The page is live — an SSE
-stream re-renders the active panel the moment a brain file changes, with a
-30s poll as fallback when the stream drops.
-
-Inside DSH no port is needed: the plugin contributes an **OpenWolf** tab to the
-right side panel's Start guide. It follows the current session's workspace and
-shows Tokens and Context health; data comes from same-origin `/openwolf/api/*`
-routes on DSH's own web server, using the DSH session instead of a separate
-token. The CLI `dshwolf dashboard` / `daemon` remains for terminal or external
-use. The embedded tab covers Tokens, Context health, Anatomy, Activity, and
-Bugs; cron, handoff and the remaining panels stay in the CLI dashboard.
+Open the **OpenWolf** tab from the right side panel's Start guide. It follows
+the current session's workspace and covers Tokens, Context health, Anatomy,
+Activity, and Bugs; data comes from same-origin `/openwolf/api/*` routes on
+DSH's own web server, using the DSH session instead of a separate token. The
+old standalone web dashboard (`dshwolf dashboard` / `daemon`, SSE) and cron
+scheduling have been removed.
 
 ## Commands
 
@@ -334,21 +318,10 @@ Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 | `dshwolf backups [dir]` | List timestamped `.dshwolf/` backups | See what you can roll back to |
 | `dshwolf restore [dir] [tag]` | Restore `.dshwolf/` from a backup (newest by default) | After an experiment went wrong |
 
-**Scheduling and serving**
-
-| Command | What it does | When to use it |
-|---|---|---|
-| `dshwolf cron add <name> '<expr>' <scan\|check> [dir]` | Schedule a zero-token task (cron syntax, `@daily` etc.) | Unattended refreshes: e.g. nightly `scan` |
-| `dshwolf cron list [dir]` / `dshwolf cron run <id>` / `dshwolf cron remove <id>` | Manage scheduled tasks | Inspect or trigger tasks by hand |
-| `dshwolf cron enable <id>` / `dshwolf cron disable <id>` | Enable or pause a task | Temporarily pause maintenance |
-| `dshwolf dashboard [dir]` | Serve the web dashboard in the foreground (`--port`, `--token`, `--token-file`) | Live overview of tokens / context / anatomy |
-| `dshwolf daemon start [dir]` / `dshwolf daemon stop` | Run dashboard + cron scheduler as a background daemon | Keep the dashboard and scheduled tasks running without a terminal |
-| `dshwolf daemon status [dir]` | Report whether this project's daemon is running | Check daemon status |
-
 Every command also exists as a session tool (`wolf_map`, `wolf_file`,
 `wolf_refresh`, `wolf_scan`, `wolf_init`, `wolf_status`, `wolf_learn`,
-`wolf_bug`, `wolf_report`, `wolf_schedule`) — the model can do all of this
-itself, so the CLI is only for humans, scripts, and cron.
+`wolf_bug`, `wolf_report`) — the model can do all of this itself, so the CLI
+is only for humans and scripts.
 
 The global project registry lives at `$DSH_HOME/data/dsh-openwolf/registry.json`;
 the old `~/.dsh-wolf-registry.json` is migrated on first use.
@@ -361,15 +334,13 @@ the old `~/.dsh-wolf-registry.json` is migrated on first use.
 /wolf-cli status
 /wolf-cli scan
 /wolf-cli find parser --limit=5
-/wolf-cli cron add nightly '0 * * * *' scan
 /wolf-cli --help
 ```
 
 The output renders as a collapsible card in the UI (command line, success/failure
 state, expandable monospace output with stderr lines highlighted) and never
 enters model context. Single and double quotes group arguments (backslashes stay
-literal, so Windows paths work as typed). Long-running commands such as
-`dashboard` and `serve` are rejected; run those in a terminal. Apart from
+literal, so Windows paths work as typed). Apart from
 `--help` / `--version`, the command follows the plugin's workspace switches
 (`enabled` / `workspaceMode` / `workspaces` / `workspaceIds`).
 
@@ -389,8 +360,8 @@ still works per directory only):
 
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their
-own help too — `dshwolf cron --help`, `dshwolf daemon --help`,
-`dshwolf bug --help`, `dshwolf harness --help` (or just the group name).
+own help too — `dshwolf memory --help`, `dshwolf bug --help`,
+`dshwolf harness --help` (or just the group name).
 `wolf` also works as an alias.
 
 ## Config
@@ -491,7 +462,7 @@ never enter that subtree, `wolf_map` lists the excluded nested scopes, and
 cross-scope reads/writes are not recorded in the parent scope.
 
 A single-folder workspace uses only this layer. Folder-level config
-(`token-ledger.json`, `cron-tasks.json`, `config.json`) also stays in each
+(`token-ledger.json`, `config.json`) also stays in each
 folder's `.dshwolf/`.
 
 ### Workspace-level total memory (multi-folder workspaces)
@@ -503,8 +474,8 @@ for multi-folder workspaces:
   or more folders; `always`: always create; `never`: off.
 - Location: `$DSH_HOME/data/dsh-openwolf/workspaces/<workspaceId>/` (`STATUS.md`,
   `cerebrum.md`, `buglog.json`, `config.json` — total memory creates only the
-  files it uses: no `memory.md` / `OPENWOLF.md` / `cron-tasks.json` /
-  `workspace.json`. `STATUS.md` / `cerebrum.md` / `buglog.json` hold
+  files it uses: no `memory.md` / `OPENWOLF.md` / `workspace.json`.
+  `STATUS.md` / `cerebrum.md` / `buglog.json` hold
   cross-folder facts only; per-folder details stay in that folder's `.dshwolf/`);
   session runtime state in
   `$DSH_HOME/state/dsh-openwolf/workspaces/<workspaceId>/sessions/`; rebuildable
@@ -521,7 +492,7 @@ for multi-folder workspaces:
 
 `sessionDigestBudgetTokens`, `rescanIntervalHours`, and `symbolThresholdTokens`
 live only in the plugin settings; `.dshwolf/config.json` keeps per-agent
-`budgets`, `state_budgets`, and `dashboard`.
+`budgets` and `state_budgets`.
 
 A later layer can override the whole row by `id`, so deployments keep their
 own defaults.
@@ -567,11 +538,6 @@ the `- id: openwolf` config override and never uninstalls upstream
   agents (Claude Code/Codex/OpenCode/Gemini/Cursor); dsh-openwolf targets
   DeepSeek Harness only (one brain serves every DSH session and subagent) and
   does not host those agents.
-- **The cron engine is self-contained** — zero token per run, chosen
-  deliberately over the harness's model-facing scheduler (which burns an LLM
-  turn per trigger).
-- **Dashboard is a server-rendered single page** (zero deps) with a panel
-  subset, not a React SPA.
 - **Root-level `.gitignore` only** — nested `.gitignore` files and
   `git check-ignore` exactness are not supported yet.
 - **Read hints ride the result** — `tools/post-execute` attaches hints as

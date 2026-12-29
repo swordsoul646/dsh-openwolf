@@ -15,8 +15,18 @@ promoted to `latest` when verified. Version history follows
   host exposes the same data on same-origin
   `/openwolf/api/{workspaces,report,context-health,anatomy,activity,bugs}`
   routes on DSH's own web server (owner-authenticated, no extra port or
-  token). The standalone `dshwolf dashboard` server and its remaining panels
-  (overview, handoff, cron) remain unchanged.
+  token).
+
+### Removed
+
+- **Standalone dashboard server.** `dshwolf dashboard` / `serve`, the
+  background `daemon`, its HTML page, token auth and SSE stream are gone; the
+  in-app side-panel tab replaces them. The shared read-only data builders moved
+  to `src/dashboard-data.ts`.
+- **Cron scheduling.** `dshwolf cron`, the `wolf_schedule` tool,
+  `src/cron.ts`, the `cron-tasks.json` seed and the `dashboard` block in
+  `config.json` are removed; the daemon was its only executor. Recover from
+  git history if needed.
 
 ## [0.16.0] — 2026-12-29
 

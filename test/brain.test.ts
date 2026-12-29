@@ -63,7 +63,6 @@ test('readConfig deep-merges defaults into partial or malformed config files', a
   await writeFile(cfgPath, JSON.stringify({
     openwolf: {
       context: { budgets: { 'deepseek-flash': 700 }, state_budgets: { 'STATUS.md': 800 } },
-      dashboard: { port: 4010 },
       customFlag: true,
     },
   }), 'utf8')
@@ -71,7 +70,6 @@ test('readConfig deep-merges defaults into partial or malformed config files', a
   assert.equal(partial.openwolf.context.budgets?.['deepseek-flash'], 700)
   assert.equal(partial.openwolf.context.state_budgets?.['STATUS.md'], 800)
   assert.equal(partial.openwolf.context.state_budgets?.['cerebrum.md'], 2000)
-  assert.equal(partial.openwolf.dashboard?.port, 4010)
   assert.equal((partial.openwolf as unknown as Record<string, unknown>).customFlag, true)
 
   await writeFile(cfgPath, JSON.stringify({ openwolf: { context: 'broken', anatomy: [] } }), 'utf8')

@@ -1,9 +1,9 @@
 /**
  * Same-origin JSON routes for the DSH sidebar dashboard panel.
  *
- * The standalone `dshwolf dashboard` server remains for terminal use; this
- * module mounts the same report/context-health data on DSH's own web listener
- * so the in-app panel needs no extra port or token.
+ * The DSH side panel is the only dashboard front end; this module mounts the
+ * data on DSH's own web listener so the in-app panel needs no extra port or
+ * token.
  *
  * @module dsh-openwolf/dashboard-routes
  */
@@ -16,7 +16,7 @@ import {
   dashboardBugsData,
   dashboardContextHealthData,
   dashboardReportData,
-} from './dashboard.ts'
+} from './dashboard-data.ts'
 
 /** One workspace visible to the sidebar dashboard. */
 export interface DashboardWorkspace {

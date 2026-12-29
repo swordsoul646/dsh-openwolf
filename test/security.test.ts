@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { scanCodebase, summarizeFile, resolveInside } from '../src/scanner.ts'
 import { isSensitiveFile } from '../src/brain.ts'
-import { startDashboard } from '../src/dashboard.ts'
 import { WolfBrain } from '../src/brain.ts'
 import type { ScanOptions } from '../src/types.ts'
 
@@ -75,33 +74,16 @@ test('memory log never receives secret writes (write interception skip)', async 
   assert.ok(!before.includes('supersecret'), 'secret never logged')
 })
 
-// ── 3. dashboard auth: rejects without/with wrong token (both transports) ─
-test('dashboard auth rejects missing and wrong tokens', async () => {
-  const server = await startDashboard({ brain, token: 's3cr3t', port: 0 })
-  try {
-    assert.equal((await fetch(`${server.url}/api/report`)).status, 401)
-    assert.equal((await fetch(`${server.url}/api/report?token=wrong`)).status, 401)
-    const bearer = await fetch(`${server.url}/api/report`, { headers: { authorization: 'Bearer wrong' } })
-    assert.equal(bearer.status, 401)
-    assert.equal((await fetch(`${server.url}/api/report?token=s3cr3t`)).status, 200)
-    const bearerOk = await fetch(`${server.url}/api/report`, { headers: { authorization: 'Bearer s3cr3t' } })
-    assert.equal(bearerOk.status, 200)
-  } finally {
-    await server.close()
-  }
-})
-
-// ── 4. no shell interpolation anywhere (arg-array only) ──────────────────
+// ── 3. no shell interpolation anywhere (arg-array only) ──────────────────
 test('source audit: no shell-string execution (exec/spawn with string)', async () => {
   const base = join(import.meta.dirname ?? '.', '..')
   const files = [
     join(base, 'src/index.ts'),
     join(base, 'src/scanner.ts'),
     join(base, 'src/digest.ts'),
-    join(base, 'src/dashboard.ts'),
+    join(base, 'src/dashboard-data.ts'),
     join(base, 'bin/wolf.mjs'),
     join(base, 'src/registry.ts'),
-    join(base, 'src/cron.ts'),
   ]
   for (const f of files) {
     const src = readFileSync(f, 'utf8')

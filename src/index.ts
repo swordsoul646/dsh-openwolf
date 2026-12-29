@@ -13,8 +13,7 @@
  *   awareness, duplicate-read warn/deny modes, per-session state, and single
  *   file index refresh. Bash output governance uses the pre-cache original.
  * - Tools: `wolf_map`, `wolf_file`, `wolf_refresh` (v0.1) plus `wolf_init`,
- *   `wolf_scan`, `wolf_status`, `wolf_learn`, `wolf_bug`, `wolf_report`,
- *   `wolf_schedule`.
+ *   `wolf_scan`, `wolf_status`, `wolf_learn`, `wolf_bug`, `wolf_report`.
  *
  * Independent MIT implementation; the AGPL reference is used only as a
  * behavioral spec.
@@ -47,7 +46,6 @@ import {
 import { applyImportGraph } from './query.ts'
 import { governBashOutput, type BashCommandFamily } from './bash-governor.ts'
 import { bundledSkills } from './skills.ts'
-import { parseCron } from './cron.ts'
 import {
   registerWolfCliCommand,
   type WolfCliCommandsService,
@@ -77,7 +75,7 @@ export const inject = ['tools']
  */
 const WOLF_TOOL_NAMES = [
   'wolf_map', 'wolf_file', 'wolf_refresh', 'wolf_scan', 'wolf_init',
-  'wolf_status', 'wolf_learn', 'wolf_bug', 'wolf_report', 'wolf_schedule',
+  'wolf_status', 'wolf_learn', 'wolf_bug', 'wolf_report',
 ] as const
 
 /** User-facing configuration. */
@@ -2221,97 +2219,6 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     },
   }))
 
-  ctx.tools.register(defineTool({
-    name: 'wolf_schedule',
-    description:
-      'Schedule a zero-token recurring task (scan or check) in .dshwolf/cron-tasks.json. The daemon executes it on schedule without any LLM call per run. Use for unattended maintenance: map refreshes, integrity checks.',
-    parameters: {
-      add_name: { type: 'string', description: 'When adding: task name.' },
-      add_expr: { type: 'string', description: 'When adding: 5-field cron expression or @daily/@hourly/@weekly/@monthly/@yearly.' },
-      add_action: { type: 'string', description: 'When adding: scan or check.' },
-      remove_id: { type: 'string', description: 'When removing: the task id to delete.' },
-    },
-    output: {
-      schema: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          tasks: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                id: { type: 'string', required: true },
-                name: { type: 'string', required: true },
-                expr: { type: 'string', required: true },
-                action: { type: 'string', required: true },
-                enabled: { type: 'boolean', required: true },
-                last_run: { type: 'string' },
-                last_status: { type: 'string' },
-              },
-            },
-            required: true,
-          },
-          report: { type: 'string', required: true },
-        },
-      },
-      render: (_args, value) => [{ type: 'text', text: value.report }],
-    },
-    async execute(args, exec) {
-      const root = resolveWorkspace(exec)
-      const workspace = await workspaceInfoOf(root, agentSessionId(exec.agent))
-      assertWorkspaceEnabled(root, workspace?.id)
-      const brain = await brainOf(root, workspace)
-      if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
-      if (typeof args.remove_id === 'string' && args.remove_id !== '') {
-        const removed = await brain.removeCronTask(args.remove_id)
-        const tasks = await brain.readCronTasks()
-        return {
-          tasks: tasks.map(summarizeTask),
-          report: removed ? `removed ${args.remove_id}` : `no such task: ${args.remove_id}`,
-        }
-      }
-      if (typeof args.add_name === 'string' && typeof args.add_expr === 'string') {
-        const action = args.add_action === 'check' ? 'check' : 'scan'
-        parseCron(args.add_expr) // validate; throws → tool error
-        const id = `task-${Date.now().toString(36)}`
-        await brain.upsertCronTask({
-          id,
-          name: args.add_name,
-          expr: args.add_expr,
-          action,
-          enabled: true,
-          created_at: new Date().toISOString(),
-        })
-        const tasks = await brain.readCronTasks()
-        return {
-          tasks: tasks.map(summarizeTask),
-          report: `scheduled ${id} (${args.add_name}: ${args.add_expr} → ${action}). The daemon runs it with zero token cost per run.`,
-        }
-      }
-      const tasks = await brain.readCronTasks()
-      return {
-        tasks: tasks.map(summarizeTask),
-        report: tasks.length === 0
-          ? 'no cron tasks scheduled'
-          : tasks.map((t) => `- ${t.id} ${t.name} "${t.expr}" ${t.action}${t.last_run !== undefined ? ` · last ${t.last_run.slice(0, 16)} ${t.last_status ?? ''}` : ''}`).join('\n'),
-      }
-    },
-  }))
-}
-
-/** Project a cron task to the tool's JSON shape. */
-function summarizeTask(t: { id: string; name: string; expr: string; action: string; enabled: boolean; last_run?: string; last_status?: string }) {
-  return {
-    id: t.id,
-    name: t.name,
-    expr: t.expr,
-    action: t.action,
-    enabled: t.enabled,
-    ...(t.last_run !== undefined ? { last_run: t.last_run } : {}),
-    ...(t.last_status !== undefined ? { last_status: t.last_status } : {}),
-  }
 }
 
 /** Verify that cached size and modification time still describe the file on disk. */

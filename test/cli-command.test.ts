@@ -10,7 +10,6 @@ import * as openwolf from '../src/index.ts'
 import {
   WOLF_CLI_COMMAND_NAME,
   splitWolfCliArgs,
-  isLongRunningWolfCliCommand,
   clampWolfCliOutput,
   executeWolfCliCommand,
   registerWolfCliCommand,
@@ -39,19 +38,10 @@ test('splitWolfCliArgs splits words, quotes, and literal backslashes', () => {
   assert.deepEqual(splitWolfCliArgs('   \t '), [])
   assert.deepEqual(splitWolfCliArgs('  status  '), ['status'])
   assert.deepEqual(splitWolfCliArgs('find "image pipeline" --limit=5'), ['find', 'image pipeline', '--limit=5'])
-  assert.deepEqual(splitWolfCliArgs("cron add nightly '0 * * * *' scan"), ['cron', 'add', 'nightly', '0 * * * *', 'scan'])
+  assert.deepEqual(splitWolfCliArgs("memory add Notes 'first entry'"), ['memory', 'add', 'Notes', 'first entry'])
   assert.deepEqual(splitWolfCliArgs('a "" b'), ['a', '', 'b'])
   assert.deepEqual(splitWolfCliArgs('map --dir=C:\\Users\\me\\proj'), ['map', '--dir=C:\\Users\\me\\proj'])
   assert.deepEqual(splitWolfCliArgs("find 'unterminated"), ['find', 'unterminated'])
-})
-
-test('long-running commands are recognized', () => {
-  assert.equal(isLongRunningWolfCliCommand(['dashboard']), true)
-  assert.equal(isLongRunningWolfCliCommand(['dashboard', '--port=3310']), true)
-  assert.equal(isLongRunningWolfCliCommand(['serve']), true)
-  assert.equal(isLongRunningWolfCliCommand(['daemon', 'start']), false)
-  assert.equal(isLongRunningWolfCliCommand(['status']), false)
-  assert.equal(isLongRunningWolfCliCommand([]), false)
 })
 
 test('clampWolfCliOutput keeps short text and caps long text', () => {
@@ -79,13 +69,6 @@ test('unknown commands settle as errors with usage on stderr', async () => {
   assert.equal(result.kind, 'error')
   assert.match(result.text, /^\[stderr\] /)
   assert.match(result.text, /usage: dshwolf/)
-})
-
-test('dashboard is rejected instead of hanging the chat command', async () => {
-  const result = await executeWolfCliCommand({ rawInput: 'dashboard', cwd: dir, workspaceEnabled: alwaysEnabled })
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /keeps running/)
-  await assert.rejects(access(join(dir, '.dshwolf')))
 })
 
 test('disabled workspaces reject subcommands but still allow help/version', async () => {
