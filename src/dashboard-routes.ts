@@ -1,0 +1,153 @@
+/**
+ * Same-origin JSON routes for the DSH sidebar dashboard panel.
+ *
+ * The standalone `dshwolf dashboard` server remains for terminal use; this
+ * module mounts the same report/context-health data on DSH's own web listener
+ * so the in-app panel needs no extra port or token.
+ *
+ * @module dsh-openwolf/dashboard-routes
+ */
+
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { WolfBrain } from './brain.ts'
+import { dashboardContextHealthData, dashboardReportData } from './dashboard.ts'
+
+/** One workspace visible to the sidebar dashboard. */
+export interface DashboardWorkspace {
+  id: string
+  title: string
+  root: string
+  folders: string[]
+  enabled: boolean
+}
+
+/** Host capabilities the routes read. */
+export interface DashboardRouteHost {
+  /** Every registered workspace, with its plugin-enabled flag. */
+  workspaces(): Promise<DashboardWorkspace[]>
+  /** The brain for one workspace id, or null when it cannot be opened. */
+  brainFor(workspaceId: string): Promise<WolfBrain | null>
+  /** The workspace that owns one session, or null when it has none. */
+  sessionWorkspace(sessionId: string): Promise<DashboardWorkspace | null>
+}
+
+/** Minimal Host webServer/effect surface used by the route registration. */
+export interface DashboardRouteContext {
+  effect(callback: () => (() => void) | void, label?: string): void
+  webServer: {
+    register(route: {
+      kind: 'exact'
+      path: string
+      auth: 'required'
+      handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    }): () => void
+  }
+}
+
+interface RouteResult {
+  status: number
+  body: unknown
+}
+
+const API_BASE = '/openwolf/api'
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.end(JSON.stringify(body))
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+async function resolveWorkspace(
+  host: DashboardRouteHost,
+  url: URL,
+): Promise<{ workspace: DashboardWorkspace; brain: WolfBrain } | RouteResult> {
+  const sessionId = url.searchParams.get('sessionId') ?? ''
+  if (sessionId !== '') {
+    const workspace = await host.sessionWorkspace(sessionId)
+    if (workspace === null) {
+      return { status: 404, body: { error: `no workspace for session: ${sessionId}` } }
+    }
+    if (!workspace.enabled) {
+      return { status: 403, body: { error: `dsh-openwolf is disabled for workspace "${workspace.title}"` } }
+    }
+    const brain = await host.brainFor(workspace.id)
+    if (brain === null) {
+      return { status: 404, body: { error: `dsh-openwolf has no brain for workspace "${workspace.title}"` } }
+    }
+    return { workspace, brain }
+  }
+  const requested = url.searchParams.get('workspaceId') ?? ''
+  const workspaces = await host.workspaces()
+  const workspace = requested === ''
+    ? workspaces.find((item) => item.enabled)
+    : workspaces.find((item) => item.id === requested)
+  if (workspace === undefined) {
+    return {
+      status: 404,
+      body: { error: requested === '' ? 'no workspace is available' : `unknown workspace: ${requested}` },
+    }
+  }
+  if (!workspace.enabled) {
+    return { status: 403, body: { error: `dsh-openwolf is disabled for workspace "${workspace.title}"` } }
+  }
+  const brain = await host.brainFor(workspace.id)
+  if (brain === null) {
+    return { status: 404, body: { error: `dsh-openwolf has no brain for workspace "${workspace.title}"` } }
+  }
+  return { workspace, brain }
+}
+
+function isRouteResult(value: unknown): value is RouteResult {
+  return typeof value === 'object' && value !== null && 'status' in value && 'body' in value
+}
+
+/** Register the dashboard JSON routes on the Host web server. */
+export function registerDashboardRoutes(ctx: DashboardRouteContext, host: DashboardRouteHost): void {
+  const route = (path: string, handler: (url: URL) => Promise<RouteResult>): void => {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact',
+      path,
+      auth: 'required',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.setHeader('allow', 'GET')
+          json(res, 405, { error: 'method not allowed' })
+          return
+        }
+        try {
+          const url = new URL(req.url ?? '/', 'http://localhost')
+          const result = await handler(url)
+          json(res, result.status, result.body)
+        } catch (err) {
+          json(res, 500, { error: errorText(err) })
+        }
+      },
+    }), `openwolf: GET ${path}`)
+  }
+
+  route(`${API_BASE}/workspaces`, async (url) => {
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const current = sessionId === '' ? null : await host.sessionWorkspace(sessionId)
+    return {
+      status: 200,
+      body: { workspaces: await host.workspaces(), currentId: current?.id ?? null },
+    }
+  })
+
+  route(`${API_BASE}/report`, async (url) => {
+    const target = await resolveWorkspace(host, url)
+    if (isRouteResult(target)) return target
+    return { status: 200, body: await dashboardReportData(target.brain) }
+  })
+
+  route(`${API_BASE}/context-health`, async (url) => {
+    const target = await resolveWorkspace(host, url)
+    if (isRouteResult(target)) return target
+    return { status: 200, body: await dashboardContextHealthData(target.brain) }
+  })
+}

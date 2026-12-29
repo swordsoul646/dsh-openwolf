@@ -240,6 +240,13 @@ git HEAD、摘要预算）、会话交接、实时活动、cron 控制、带逐�
 浏览器。面板可深链（`/#tokens`）。页面是**实时**的——SSE 流在 brain 文件一变
 就重渲染当前面板，流断开时回退 30s 轮询。
 
+在 DSH 里无需启动端口：插件在右侧 side panel 的「开始」指南里提供 **OpenWolf**
+标签页，跟随当前会话的工作区显示 Tokens 与上下文健康；数据由 DSH 自身 Web 服务
+上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，不再需要单独的 token。
+CLI 的 `dshwolf dashboard` / `daemon` 仍然保留，适合终端或外链访问。内嵌标签页
+目前提供 Tokens 与上下文健康两块；anatomy / activity / cron / bugs 等面板仍在
+CLI 仪表盘里。
+
 ## 命令
 
 所有命令都接受可选目录参数（默认当前工作目录）。目标目录必须已存在：除 `dshwolf init`

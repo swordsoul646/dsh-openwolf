@@ -275,6 +275,14 @@ symbols. Panels are deep-linkable (`/#tokens`). The page is live — an SSE
 stream re-renders the active panel the moment a brain file changes, with a
 30s poll as fallback when the stream drops.
 
+Inside DSH no port is needed: the plugin contributes an **OpenWolf** tab to the
+right side panel's Start guide. It follows the current session's workspace and
+shows Tokens and Context health; data comes from same-origin `/openwolf/api/*`
+routes on DSH's own web server, using the DSH session instead of a separate
+token. The CLI `dshwolf dashboard` / `daemon` remains for terminal or external
+use. The embedded tab currently covers Tokens and Context health; anatomy,
+activity, cron and bugs stay in the CLI dashboard.
+
 ## Commands
 
 All commands take an optional directory (default: current working directory).

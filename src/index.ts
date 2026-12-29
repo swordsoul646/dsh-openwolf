@@ -55,6 +55,7 @@ import {
   type WolfCliWorkspaceTarget,
 } from './cli-command.ts'
 import { memoryWriteGate, type MemoryWriteMode } from './memory-policy.ts'
+import { registerDashboardRoutes, type DashboardWorkspace } from './dashboard-routes.ts'
 import type { CodeMap, FileEntry, ScanOptions, ScopeBoundary, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 import {
@@ -498,6 +499,71 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
     }
     return brain
   }
+
+  /** Workspaces visible to the side-panel dashboard, with their plugin-enabled flag. */
+  const sidebarWorkspaceInfos = new Map<string, WorkspaceMemoryInfo>()
+  const sidebarWorkspaces = async (): Promise<DashboardWorkspace[]> => {
+    sidebarWorkspaceInfos.clear()
+    const registry = registryOf()
+    let workspaces: WorkspaceLike[] = []
+    try {
+      workspaces = registry?.list?.() ?? []
+    } catch {
+      workspaces = []
+    }
+    const result: DashboardWorkspace[] = []
+    for (const workspace of workspaces) {
+      const info = workspaceInfoFrom(registry, workspace)
+      if (info === undefined) continue
+      const root = info.mainDirectory || info.folders[0] || ''
+      if (root === '') continue
+      sidebarWorkspaceInfos.set(info.id, info)
+      result.push({
+        id: info.id,
+        title: info.title,
+        root,
+        folders: info.folders,
+        enabled: workspaceEnabled(root, info.id),
+      })
+    }
+    return result
+  }
+
+  /** Brain for one sidebar dashboard workspace. */
+  const sidebarBrainFor = async (workspaceId: string): Promise<WolfBrain | null> => {
+    if (!sidebarWorkspaceInfos.has(workspaceId)) await sidebarWorkspaces()
+    const info = sidebarWorkspaceInfos.get(workspaceId)
+    if (info === undefined) return null
+    const root = info.mainDirectory || info.folders[0] || ''
+    if (root === '') return null
+    return brainOf(root, info)
+  }
+
+  /** The workspace that owns one session, for the session-bound side panel. */
+  const sidebarSessionWorkspace = async (sessionId: string): Promise<DashboardWorkspace | null> => {
+    const info = await resolveWorkspaceInfo(registryOf(), sessionId, '')
+    if (info === undefined) return null
+    const root = info.mainDirectory || info.folders[0] || ''
+    if (root === '') return null
+    sidebarWorkspaceInfos.set(info.id, info)
+    return {
+      id: info.id,
+      title: info.title,
+      root,
+      folders: info.folders,
+      enabled: workspaceEnabled(root, info.id),
+    }
+  }
+
+  // In-app dashboard panel data: same-origin JSON on DSH's own web listener.
+  // The standalone CLI dashboard keeps its own port/token server.
+  ctx.inject(['webServer'], (inner: any) => {
+    registerDashboardRoutes(inner, {
+      workspaces: sidebarWorkspaces,
+      brainFor: sidebarBrainFor,
+      sessionWorkspace: sidebarSessionWorkspace,
+    })
+  })
 
   /** Refresh the cached map for a root and pin the scan state. */
   const refresh = async (root: string): Promise<CodeMap> => {

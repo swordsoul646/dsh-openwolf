@@ -27,6 +27,11 @@ if (loader !== undefined) {
       const LOCALE_NS = 'openwolf.settings'
       /** Dictionary namespace for the /wolf-cli command result card. */
       const CMD_LOCALE_NS = 'openwolf.command'
+      /** Dictionary namespace for the in-app dashboard panel. */
+      const DASH_NS = 'openwolf.dashboard'
+      /** Right-sidebar tab type identity and kind. */
+      const DASH_TAB_ID = '@frankrwu/dsh-openwolf/dashboard'
+      const DASH_TAB_KIND = 'openwolf'
       /** Output lines shown before the /wolf-cli card collapses. */
       const CMD_PREVIEW_LINES = 5
 
@@ -313,6 +318,106 @@ if (loader !== undefined) {
         label: 'dshwolf command result',
       }
 
+      const dashZh = {
+        title: 'OpenWolf',
+        subtitle: '代码地图与第二大脑 · 工作区数据',
+        refresh: '刷新',
+        loading: '正在读取 dashboard…',
+        noWorkspaces: '还没有已注册的 DSH 工作区。请先在侧栏添加工作区。',
+        disabled: '未启用',
+        updated: '更新于 {time}',
+        'section.tokens': 'Tokens',
+        'section.health': '上下文健康',
+        'label.workspace': '工作区',
+        'label.sessions': '会话数',
+        'label.measured': '实测 token',
+        'label.estimated': '估算 token',
+        'label.injected': '注入 token',
+        'label.saved': '节省 token（估算）',
+        'label.overhead': '注入 / 实测',
+        'label.status': '状态',
+        'label.healthy': '健康',
+        'label.attention': '需关注',
+        'label.scan': '代码地图扫描',
+        'label.lastScanned': '最近扫描',
+        'label.scanAge': '扫描年龄',
+        'label.fresh': '新鲜',
+        'label.files': '文件数',
+        'label.lines': '行数',
+        'label.gitHead': 'git HEAD 变化',
+        'label.stale': '过期原因',
+        'label.partial': '部分扫描',
+        'label.budgets': '预算',
+        'label.digestBudget': '摘要预算',
+        'label.rescanInterval': '重扫间隔',
+        'label.statusTokens': 'STATUS.md',
+        'label.overBudget': '超出预算',
+        'label.nextPhase': 'Next phase 已填写',
+        'label.warnings': '警告',
+        'label.noWarnings': '无警告',
+        'label.bySource': '注入来源',
+        'label.savedBySource': '节省来源',
+        'label.source': '来源',
+        'label.tokens': 'token',
+        'label.never': '从未',
+        'label.yes': '是',
+        'label.no': '否',
+        'label.none': '无',
+        'label.ledgerSessions': '账本会话',
+        'label.stateFiles': '会话状态文件',
+        'label.latestState': '最近状态',
+      }
+
+      const dashEn = {
+        title: 'OpenWolf',
+        subtitle: 'Code map and second brain · workspace data',
+        refresh: 'Refresh',
+        loading: 'Reading dashboard…',
+        noWorkspaces: 'No DSH workspace is registered yet. Add one in the sidebar first.',
+        disabled: 'disabled',
+        updated: 'Updated {time}',
+        'section.tokens': 'Tokens',
+        'section.health': 'Context health',
+        'label.workspace': 'Workspace',
+        'label.sessions': 'Sessions',
+        'label.measured': 'Measured tokens',
+        'label.estimated': 'Estimated tokens',
+        'label.injected': 'Injected tokens',
+        'label.saved': 'Saved tokens (est.)',
+        'label.overhead': 'Injected / measured',
+        'label.status': 'Status',
+        'label.healthy': 'Healthy',
+        'label.attention': 'Needs attention',
+        'label.scan': 'Code map scan',
+        'label.lastScanned': 'Last scan',
+        'label.scanAge': 'Scan age',
+        'label.fresh': 'Fresh',
+        'label.files': 'Files',
+        'label.lines': 'Lines',
+        'label.gitHead': 'Git HEAD moved',
+        'label.stale': 'Stale reason',
+        'label.partial': 'Partial scan',
+        'label.budgets': 'Budgets',
+        'label.digestBudget': 'Digest budget',
+        'label.rescanInterval': 'Rescan interval',
+        'label.statusTokens': 'STATUS.md',
+        'label.overBudget': 'over budget',
+        'label.nextPhase': 'Next phase filled',
+        'label.warnings': 'Warnings',
+        'label.noWarnings': 'No warnings',
+        'label.bySource': 'Injected by source',
+        'label.savedBySource': 'Saved by source',
+        'label.source': 'Source',
+        'label.tokens': 'tokens',
+        'label.never': 'Never',
+        'label.yes': 'Yes',
+        'label.no': 'No',
+        'label.none': 'None',
+        'label.ledgerSessions': 'Ledger sessions',
+        'label.stateFiles': 'Session state files',
+        'label.latestState': 'Latest state',
+      }
+
       const PAGE_CSS = `
         .ow-page { color: var(--dsw-alias-label-primary); max-width: 760px; padding: 4px 0 24px; font-size: 13px; line-height: 1.5; }
         .ow-head h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
@@ -369,6 +474,39 @@ if (loader !== undefined) {
         .ow-cmd-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
         .ow-cmd-toggle { border: 0; background: transparent; padding: 0; color: var(--dsw-alias-label-secondary); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
         .ow-cmd-toggle:hover { color: var(--dsw-alias-brand-primary); }
+      `
+
+      const DASH_CSS = `
+        .ow-dash { height: 100%; overflow: auto; box-sizing: border-box; padding: 14px 16px 24px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 13px; line-height: 1.5; }
+        .ow-dash-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+        .ow-dash-title h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+        .ow-dash-title p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+        .ow-dash-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .ow-dash-select { max-width: 260px; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 5px 8px; font: inherit; }
+        .ow-dash-btn { border-radius: 6px; padding: 5px 12px; font: inherit; cursor: pointer; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: inherit; }
+        .ow-dash-btn:disabled { opacity: .5; cursor: default; }
+        .ow-dash-updated { color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+        .ow-dash-workspace { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+        .ow-dash-error { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; color: var(--dsw-alias-state-error-primary); }
+        .ow-dash-empty { color: var(--dsw-alias-label-tertiary); }
+        .ow-dash-section { border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); padding: 14px; margin-bottom: 14px; }
+        .ow-dash-section-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+        .ow-dash-section-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+        .ow-dash-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-bottom: 12px; }
+        .ow-dash-metric { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); }
+        .ow-dash-metric-label { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+        .ow-dash-metric-value { margin-top: 2px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .ow-dash-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+        .ow-dash-sub h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+        .ow-dash-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .ow-dash-table th, .ow-dash-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+        .ow-dash-table th { color: var(--dsw-alias-label-tertiary); font-weight: 400; }
+        .ow-dash-num { text-align: right; font-variant-numeric: tabular-nums; }
+        .ow-dash-muted { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+        .ow-dash-warnings { margin: 0; padding-left: 18px; color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+        .ow-dash-badge { border-radius: 999px; padding: 2px 8px; font-size: 11px; border: 1px solid currentColor; }
+        .ow-dash-badge.ok { color: var(--dsw-alias-state-success-primary); }
+        .ow-dash-badge.warn { color: var(--dsw-alias-state-warn-primary); }
       `
 
       /** Draft text/state of one field from its stored JSON value. */
@@ -794,11 +932,271 @@ if (loader !== undefined) {
             body))
       }
 
+            /** Compact number formatting for the dashboard panel. */
+            function dashNumber(value) {
+              const number = Number(value)
+              return Number.isFinite(number) ? number.toLocaleString() : '0'
+            }
+      
+            /** Local date-time string for a dashboard timestamp. */
+            function dashTime(value) {
+              if (typeof value !== 'string' || value === '') return ''
+              const date = new Date(value)
+              return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+            }
+      
+            /** Percentage label for the injection overhead ratio. */
+            function dashPercent(ratio) {
+              return typeof ratio === 'number' && Number.isFinite(ratio) ? (ratio * 100).toFixed(1) + '%' : '—'
+            }
+      
+            /** Same-origin JSON fetch for the in-app dashboard routes. */
+            async function dashboardFetchJson(path) {
+              const response = await fetch(path, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+              if (!response.ok) {
+                let message = 'HTTP ' + response.status
+                try {
+                  const body = await response.json()
+                  if (body && typeof body.error === 'string' && body.error !== '') message = body.error
+                } catch {
+                  // non-JSON error body
+                }
+                throw new Error(message)
+              }
+              return response.json()
+            }
+      
+            function dashMetric(label, value) {
+              return h('div', { className: 'ow-dash-metric' },
+                h('div', { className: 'ow-dash-metric-label' }, label),
+                h('div', { className: 'ow-dash-metric-value' }, value))
+            }
+      
+            function dashTable(rows) {
+              return h('table', { className: 'ow-dash-table' },
+                h('tbody', null, rows.map(([key, value]) => h('tr', { key },
+                  h('td', null, key),
+                  h('td', { className: 'ow-dash-num' }, value)))))
+            }
+      
+            function dashSourceTable(title, t, rows) {
+              return h('div', { className: 'ow-dash-sub' },
+                h('h3', null, title),
+                rows.length === 0
+                  ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
+                  : h('table', { className: 'ow-dash-table' },
+                      h('thead', null, h('tr', null,
+                        h('th', null, t('label.source')),
+                        h('th', { className: 'ow-dash-num' }, t('label.tokens')))),
+                      h('tbody', null, rows.map(([source, tokens]) => h('tr', { key: source },
+                        h('td', null, source),
+                        h('td', { className: 'ow-dash-num' }, dashNumber(tokens)))))))
+            }
+      
+            function renderDashboardTokens(t, report) {
+              const injectedRows = Object.entries(report.injectedBySource || {}).sort((a, b) => b[1] - a[1])
+              const savedRows = Object.entries(report.savedBySource || {}).sort((a, b) => b[1] - a[1])
+              return h('section', { className: 'ow-dash-section' },
+                h('h2', { className: 'ow-dash-section-title' }, t('section.tokens')),
+                h('div', { className: 'ow-dash-metrics' },
+                  dashMetric(t('label.sessions'), dashNumber(report.totalSessions)),
+                  dashMetric(t('label.measured'), dashNumber(report.measuredTokens) + ' tok'),
+                  dashMetric(t('label.injected'), dashNumber(report.injectedTokens) + ' tok'),
+                  dashMetric(t('label.saved'), dashNumber(report.savedTokens) + ' tok'),
+                  dashMetric(t('label.overhead'), dashPercent(report.overheadRatio))),
+                h('div', { className: 'ow-dash-columns' },
+                  dashSourceTable(t('label.bySource'), t, injectedRows),
+                  dashSourceTable(t('label.savedBySource'), t, savedRows)))
+            }
+      
+            function renderDashboardHealth(t, health) {
+              const scan = health.scan || {}
+              const budgets = health.budgets || {}
+              const state = budgets.state || {}
+              const handoff = health.handoff || {}
+              const sessions = health.sessions || {}
+              const warnings = Array.isArray(health.warnings) ? health.warnings : []
+              const scanRows = [
+                [t('label.lastScanned'), scan.lastScanned ? dashTime(scan.lastScanned) : t('label.never')],
+                [t('label.scanAge'), typeof scan.ageHours === 'number' ? scan.ageHours + 'h' : '—'],
+                [t('label.fresh'), scan.fresh ? t('label.yes') : t('label.no')],
+                [t('label.files'), dashNumber(scan.totalFiles)],
+                [t('label.lines'), dashNumber(scan.totalLines)],
+                [t('label.gitHead'), scan.gitHeadMoved ? t('label.yes') : t('label.no')],
+                [t('label.stale'), scan.staleReason || t('label.none')],
+                [t('label.partial'), scan.partial ? t('label.yes') : t('label.no')],
+              ]
+              const budgetRows = [
+                [t('label.digestBudget'), dashNumber(budgets.digestTokens) + ' tok'],
+                [t('label.rescanInterval'), String(budgets.rescanIntervalHours) + 'h'],
+                [t('label.statusTokens'), dashNumber(state.statusTokens) + ' / ' + dashNumber(state.statusBudgetTokens) + ' tok' + (state.statusOverBudget ? ' · ' + t('label.overBudget') : '')],
+                [t('label.nextPhase'), handoff.nextPhaseFilled ? t('label.yes') : t('label.no')],
+              ]
+              const sessionRows = [
+                [t('label.sessions'), dashNumber(sessions.total)],
+                [t('label.ledgerSessions'), dashNumber(sessions.tracked)],
+                [t('label.stateFiles'), dashNumber(sessions.stateFiles)],
+                [t('label.latestState'), sessions.latestStateAt ? dashTime(sessions.latestStateAt) : t('label.never')],
+              ]
+              return h('section', { className: 'ow-dash-section' },
+                h('div', { className: 'ow-dash-section-head' },
+                  h('h2', { className: 'ow-dash-section-title' }, t('section.health')),
+                  h('span', { className: 'ow-dash-badge ' + (health.ok ? 'ok' : 'warn') },
+                    health.ok ? t('label.healthy') : t('label.attention'))),
+                h('div', { className: 'ow-dash-columns' },
+                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.scan')), dashTable(scanRows)),
+                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.budgets')), dashTable(budgetRows)),
+                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.sessions')), dashTable(sessionRows))),
+                h('div', { className: 'ow-dash-sub' },
+                  h('h3', null, t('label.warnings')),
+                  warnings.length === 0
+                    ? h('p', { className: 'ow-dash-muted' }, t('label.noWarnings'))
+                    : h('ul', { className: 'ow-dash-warnings' },
+                        warnings.map((warning, index) => h('li', { key: index }, warning)))))
+            }
+      
+            /** Sidebar glyph for the dashboard panel entry. */
+            function WolfPanelIcon(props) {
+              const size = typeof props.size === 'number' ? props.size : 16
+              return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { display: 'block' } },
+                h('path', {
+                  d: 'M2 8c1.5-2.8 3.8-4.2 6-4.2S12.5 5.2 14 8c-1.5 2.8-3.8 4.2-6 4.2S3.5 10.8 2 8Z',
+                  stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+                }),
+                h('circle', { cx: 8, cy: 8, r: 1.8, fill: 'currentColor' }))
+            }
+      
+            /** Main-panel dashboard: tokens and context health for one workspace. */
+      function DashboardPanel(props) {
+        const t = props.t
+        const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
+        const [workspace, setWorkspace] = React.useState(null)
+        const [report, setReport] = React.useState(null)
+        const [health, setHealth] = React.useState(null)
+        const [error, setError] = React.useState('')
+        const [loading, setLoading] = React.useState(true)
+        const [updatedAt, setUpdatedAt] = React.useState('')
+        const inflight = React.useRef(false)
+        const seq = React.useRef(0)
+
+        async function load(showLoading, force) {
+          if (!force && inflight.current) return
+          const mySeq = ++seq.current
+          inflight.current = true
+          if (showLoading) setLoading(true)
+          try {
+            const sessionQuery = sessionId === '' ? '' : '?sessionId=' + encodeURIComponent(sessionId)
+            const list = await dashboardFetchJson('/openwolf/api/workspaces' + sessionQuery)
+            const items = Array.isArray(list?.workspaces) ? list.workspaces : []
+            if (mySeq !== seq.current) return
+            const currentId = typeof list?.currentId === 'string' ? list.currentId : ''
+            let current = items.find((item) => item.id === currentId)
+            if (current === undefined || current.enabled !== true) {
+              current = items.find((item) => item.enabled === true)
+            }
+            if (current === undefined) current = items[0]
+            setWorkspace(current ?? null)
+            if (current === undefined) {
+              setReport(null)
+              setHealth(null)
+              setError('')
+              setUpdatedAt(new Date().toLocaleTimeString())
+              return
+            }
+            const query = '?workspaceId=' + encodeURIComponent(current.id)
+            const [nextReport, nextHealth] = await Promise.all([
+              dashboardFetchJson('/openwolf/api/report' + query),
+              dashboardFetchJson('/openwolf/api/context-health' + query),
+            ])
+            if (mySeq !== seq.current) return
+            setReport(nextReport)
+            setHealth(nextHealth)
+            setError('')
+            setUpdatedAt(new Date().toLocaleTimeString())
+          } catch (err) {
+            if (mySeq !== seq.current) return
+            setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            if (mySeq === seq.current) {
+              inflight.current = false
+              setLoading(false)
+            }
+          }
+        }
+
+        React.useEffect(() => {
+          void load(true, true)
+        }, [sessionId])
+
+        React.useEffect(() => {
+          const timer = setInterval(() => {
+            if (!document.hidden) void load(false, false)
+          }, 30000)
+          const onVisible = () => {
+            if (!document.hidden) void load(false, false)
+          }
+          document.addEventListener('visibilitychange', onVisible)
+          return () => {
+            clearInterval(timer)
+            document.removeEventListener('visibilitychange', onVisible)
+          }
+        }, [sessionId])
+
+        return h('div', { className: 'ow-dash' },
+          h('style', null, DASH_CSS),
+          h('header', { className: 'ow-dash-head' },
+            h('div', { className: 'ow-dash-title' },
+              h('h1', null, t('title')),
+              h('p', null, t('subtitle'))),
+            h('div', { className: 'ow-dash-actions' },
+              workspace !== null ? h('span', { className: 'ow-dash-workspace', title: workspace.root }, workspace.title) : null,
+              h('button', {
+                type: 'button',
+                className: 'ow-dash-btn',
+                onClick: () => { void load(false, true) },
+                disabled: loading || inflight.current,
+              }, t('refresh')),
+              updatedAt !== '' ? h('span', { className: 'ow-dash-updated' }, t('updated', { time: updatedAt })) : null)),
+          error !== ''
+            ? h('p', { className: 'ow-dash-error', role: 'alert' }, error)
+            : workspace === null
+              ? h('p', { className: 'ow-dash-empty' }, loading ? t('loading') : t('noWorkspaces'))
+              : loading && report === null
+                ? h('p', { className: 'ow-dash-empty' }, t('loading'))
+                : null,
+          report !== null ? renderDashboardTokens(t, report) : null,
+          health !== null ? renderDashboardHealth(t, health) : null)
+      }
+      
+
       return {
         inject: ['slots', 'locale', 'configForms'],
         apply(ctx) {
           ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'openwolf: settings dictionaries')
           ctx.effect(() => ctx.locale.register(CMD_LOCALE_NS, { zh: cmdZh, en: cmdEn }), 'openwolf: command card dictionaries')
+          ctx.effect(() => ctx.locale.register(DASH_NS, { zh: dashZh, en: dashEn }), 'openwolf: dashboard dictionaries')
+          const td = ctx.locale.bind(DASH_NS)
+          ctx.inject(['sidebarRightTabs'], (inner) => {
+            const tabs = inner.sidebarRightTabs
+            if (tabs === undefined || typeof tabs.register !== 'function') return
+            inner.effect(() => tabs.register({
+              id: DASH_TAB_ID,
+              kind: DASH_TAB_KIND,
+              title: () => td('title'),
+              guide: [{
+                id: DASH_TAB_KIND,
+                order: 30,
+                title: () => td('title'),
+                description: () => td('subtitle'),
+                icon: WolfPanelIcon,
+              }],
+            }), 'openwolf: dashboard tab type')
+            inner.effect(() => inner.slots.inject('sidebar.right.pane.tab', () => inner.slots.register({
+              name: 'sidebar.right.pane.tab',
+              key: DASH_TAB_ID,
+              locale: DASH_NS,
+            }, DashboardPanel)), 'openwolf: dashboard tab body')
+          })
           const form = ctx.configForms.get(NS)
           const controller = createController(form)
           ctx.effect(() => () => { controller.dispose() }, 'openwolf: settings form')

@@ -22,6 +22,8 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
       }
       return [states[index], setState]
     },
+    useEffect: () => {},
+    useRef: (initial: any) => ({ current: initial }),
   }
   const exported = spec.factory((id: string) => {
     if (id === 'react') return fakeReact
@@ -38,12 +40,17 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
     unset: async () => true,
   }
   const dictionaries: Record<string, any> = {}
+  const tabTypes: any[] = []
   const ctx = {
     locale: {
       bind: () => (key: string) => key,
       register: (ns: string, values: any) => { dictionaries[ns] = values; return () => {} },
     },
     effect: (fn: () => any) => fn(),
+    inject: (_names: string[], callback: (inner: any) => any) => callback(ctx),
+    sidebarRightTabs: {
+      register: (definition: any) => { tabTypes.push(definition); return () => {} },
+    },
     configForms: {
       get: () => controllerForm,
       whileServed: (names: string[], callback: () => any) => {
@@ -85,6 +92,33 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   assert.ok(dictionaries['openwolf.command'], 'command card dictionary is registered')
   assert.match(dictionaries['openwolf.command'].zh.expand, /\{count\}/)
   assert.match(dictionaries['openwolf.command'].en.expand, /\{count\}/)
+
+  // Dashboard: a right-sidebar tab type with a guide entry and a session body.
+  const tabType = tabTypes.find((definition) => definition.kind === 'openwolf')
+  assert.ok(tabType, 'right-sidebar tab type is registered')
+  assert.equal(tabType.id, '@frankrwu/dsh-openwolf/dashboard')
+  assert.equal(typeof tabType.title, 'function')
+  assert.equal(tabType.title(''), 'title')
+  assert.equal(tabType.guide.length, 1)
+  assert.equal(tabType.guide[0].title(), 'title')
+  assert.equal(tabType.guide[0].description(), 'subtitle')
+  const dashboardPanel = registered.find((entry) => entry.options.name === 'sidebar.right.pane.tab')
+  assert.ok(dashboardPanel, 'sidebar.right.pane.tab is registered')
+  assert.equal(dashboardPanel.options.key, tabType.id)
+  assert.equal(dashboardPanel.options.locale, 'openwolf.dashboard')
+  assert.equal(typeof dashboardPanel.component, 'function')
+  assert.equal(registered.some((entry) => entry.options.name === 'sidebar.panellist' || entry.options.name === 'main'), false)
+  assert.ok(dictionaries['openwolf.dashboard'], 'dashboard dictionary is registered')
+  assert.deepEqual(
+    Object.keys(dictionaries['openwolf.dashboard'].zh).sort(),
+    Object.keys(dictionaries['openwolf.dashboard'].en).sort(),
+    'dashboard dictionaries stay aligned',
+  )
+  states = []
+  cursor = 0
+  const panelJson = JSON.stringify(dashboardPanel.component({ t: (key: string) => key, sessionId: 'sess-1' }))
+  assert.match(panelJson, /ow-dash/)
+  assert.match(panelJson, /loading/)
 
   const tree = card.component({
     node: { name: 'wolf-cli', args: ' status', outcome: { kind: 'success', text: 'brain: ok\n[stderr] warn' } },

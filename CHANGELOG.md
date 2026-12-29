@@ -5,6 +5,17 @@ All notable changes to **dsh-openwolf** are tracked here. The project follows a
 promoted to `latest` when verified. Version history follows
 [Keep a Changelog](https://keepachangelog.com/) loosely (added / changed / fixed).
 
+## [Unreleased]
+
+### Added
+
+- **In-app side-panel dashboard.** The DSH client half now registers an
+  OpenWolf tab in the right side panel's guide, showing Tokens and Context
+  health for the current session's workspace. The host exposes the same
+  report/health data on same-origin `/openwolf/api/*` routes on DSH's own web
+  server (owner-authenticated, no extra port or token). The standalone
+  `dshwolf dashboard` server and its full panel set remain unchanged.
+
 ## [0.16.0] — 2026-12-29
 
 ### Added

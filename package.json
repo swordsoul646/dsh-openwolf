@@ -110,7 +110,8 @@
             "inject": [
                 "@deepseek-ai/dsh-client-locale",
                 "@deepseek-ai/dsh-client-ui-chat",
-                "@deepseek-ai/dsh-client-ui-settings"
+                "@deepseek-ai/dsh-client-ui-settings",
+                "@deepseek-ai/dsh-client-ui-sidebar-right"
             ]
         }
     },

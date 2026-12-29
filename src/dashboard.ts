@@ -319,6 +319,104 @@ async function summarizeSessionState(brain: WolfBrain): Promise<{ stateFiles: nu
   return { stateFiles, latestStateAt: latest > 0 ? new Date(latest).toISOString() : null }
 }
 
+/** Token report data shared by the standalone dashboard and the DSH panel route. */
+export async function dashboardReportData(brain: WolfBrain) {
+  const ledger = await brain.readLedger()
+  const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+  const savedTokens = ledger.lifetime.saved_tokens
+    ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
+  const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+  return {
+    totalSessions: ledger.lifetime.total_sessions,
+    measuredTokens,
+    estimatedTokens: ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0),
+    injectedTokens,
+    injectedBySource: sourceTotals(ledger),
+    savedTokens,
+    savedBySource: savedSourceTotals(ledger),
+    overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
+    sessions: ledger.sessions.slice(-10),
+  }
+}
+
+/** Context-health data shared by the standalone dashboard and the DSH panel route. */
+export async function dashboardContextHealthData(
+  brain: WolfBrain,
+  rescanIntervalHours: number = DEFAULT_RESCAN_INTERVAL_HOURS,
+) {
+  const [state, config, head, statusMarkdown, ledger, sessionState] = await Promise.all([
+    brain.readScanState(),
+    brain.readConfig(),
+    currentGitHead(brain.root),
+    brain.readStatus(),
+    brain.readLedger(),
+    summarizeSessionState(brain),
+  ])
+  const staleReason = await anatomyStaleReason(brain, rescanIntervalHours)
+  const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+  const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
+  const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
+  const savedTokens = ledger.lifetime.saved_tokens
+    ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
+  const bySource = sourceTotals(ledger)
+  const savedBySource = savedSourceTotals(ledger)
+  const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
+  const statusBudget =
+    config.openwolf.context.state_budgets?.['STATUS.md'] ??
+    DEFAULT_SESSION_DIGEST_BUDGET_TOKENS
+  const handoff = statusHandoffSummary(statusMarkdown, statusBudget)
+  const lastScanned = state.last_scanned ?? null
+  const scannedMs = lastScanned !== null ? new Date(lastScanned).getTime() : Number.NaN
+  const ageHours = Number.isFinite(scannedMs) ? Math.max(0, (Date.now() - scannedMs) / 3_600_000) : null
+  const warnings: string[] = []
+  if (lastScanned === null) warnings.push('no code-map scan recorded yet — run a refresh')
+  else if (staleReason !== null) warnings.push(`code map may be stale: ${staleReason}`)
+  if (state.partial === true) warnings.push('the last scan was partial (file cap or skipped files)')
+  if (!handoff.nextPhaseFilled) warnings.push('STATUS.md has no filled "## 🚀 Next phase" handoff yet')
+  if (handoff.overBudget) warnings.push(`STATUS.md is ${handoff.tokens} tokens, over its ${statusBudget}-token budget`)
+  if (overheadRatio !== null && overheadRatio > OVERHEAD_WARN_RATIO) {
+    warnings.push(`injected context is ${Math.round(overheadRatio * 100)}% of measured tokens`)
+  }
+  return {
+    ok: warnings.length === 0,
+    status: warnings.length === 0 ? 'healthy' : 'attention',
+    checkedAt: new Date().toISOString(),
+    scan: {
+      lastScanned,
+      ageHours: ageHours === null ? null : Math.round(ageHours * 10) / 10,
+      fresh: lastScanned !== null && staleReason === null,
+      staleReason,
+      gitHead: state.git_head ?? null,
+      gitHeadMoved: state.git_head !== undefined && head !== null && state.git_head !== head,
+      totalFiles: state.total_files ?? 0,
+      totalLines: state.total_lines ?? 0,
+      partial: state.partial === true,
+    },
+    budgets: {
+      digestTokens: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
+      rescanIntervalHours,
+      perAgent: config.openwolf.context.budgets ?? {},
+      state: {
+        statusTokens: handoff.tokens,
+        statusBudgetTokens: statusBudget,
+        statusOverBudget: handoff.overBudget,
+      },
+    },
+    handoff: {
+      statusPresent: handoff.present,
+      nextPhaseFilled: handoff.nextPhaseFilled,
+    },
+    injection: { injectedTokens, savedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource, savedBySource },
+    sessions: {
+      total: ledger.lifetime.total_sessions,
+      tracked: ledger.sessions.length,
+      stateFiles: sessionState.stateFiles,
+      latestStateAt: sessionState.latestStateAt,
+    },
+    warnings,
+  }
+}
+
 /** Options for one scan (dashboard reads a fresh snapshot). */
 function scanOptions(): ScanOptions {
   return {
@@ -428,96 +526,10 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
         return respond(200, dashboardHtml(), 'text/html; charset=utf-8')
       }
       if (pathname === '/api/report') {
-        const ledger = await brain.readLedger()
-        const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
-        const savedTokens = ledger.lifetime.saved_tokens
-          ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
-        const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
-        return respond(200, {
-          totalSessions: ledger.lifetime.total_sessions,
-          measuredTokens,
-          estimatedTokens: ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0),
-          injectedTokens,
-          injectedBySource: sourceTotals(ledger),
-          savedTokens,
-          savedBySource: savedSourceTotals(ledger),
-          overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
-          sessions: ledger.sessions.slice(-10),
-        })
+        return respond(200, await dashboardReportData(brain))
       }
       if (pathname === '/api/context-health') {
-        const [state, config, head, statusMarkdown, ledger, sessionState] = await Promise.all([
-          brain.readScanState(),
-          brain.readConfig(),
-          currentGitHead(brain.root),
-          brain.readStatus(),
-          brain.readLedger(),
-          summarizeSessionState(brain),
-        ])
-        const rescanHours = DEFAULT_RESCAN_INTERVAL_HOURS
-        const staleReason = await anatomyStaleReason(brain, rescanHours)
-        const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
-        const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
-        const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
-        const savedTokens = ledger.lifetime.saved_tokens
-          ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
-        const bySource = sourceTotals(ledger)
-        const savedBySource = savedSourceTotals(ledger)
-        const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
-        const statusBudget =
-          config.openwolf.context.state_budgets?.['STATUS.md'] ??
-          DEFAULT_SESSION_DIGEST_BUDGET_TOKENS
-        const handoff = statusHandoffSummary(statusMarkdown, statusBudget)
-        const lastScanned = state.last_scanned ?? null
-        const scannedMs = lastScanned !== null ? new Date(lastScanned).getTime() : Number.NaN
-        const ageHours = Number.isFinite(scannedMs) ? Math.max(0, (Date.now() - scannedMs) / 3_600_000) : null
-        const warnings: string[] = []
-        if (lastScanned === null) warnings.push('no code-map scan recorded yet — run a refresh')
-        else if (staleReason !== null) warnings.push(`code map may be stale: ${staleReason}`)
-        if (state.partial === true) warnings.push('the last scan was partial (file cap or skipped files)')
-        if (!handoff.nextPhaseFilled) warnings.push('STATUS.md has no filled "## 🚀 Next phase" handoff yet')
-        if (handoff.overBudget) warnings.push(`STATUS.md is ${handoff.tokens} tokens, over its ${statusBudget}-token budget`)
-        if (overheadRatio !== null && overheadRatio > OVERHEAD_WARN_RATIO) {
-          warnings.push(`injected context is ${Math.round(overheadRatio * 100)}% of measured tokens`)
-        }
-        return respond(200, {
-          ok: warnings.length === 0,
-          status: warnings.length === 0 ? 'healthy' : 'attention',
-          checkedAt: new Date().toISOString(),
-          scan: {
-            lastScanned,
-            ageHours: ageHours === null ? null : Math.round(ageHours * 10) / 10,
-            fresh: lastScanned !== null && staleReason === null,
-            staleReason,
-            gitHead: state.git_head ?? null,
-            gitHeadMoved: state.git_head !== undefined && head !== null && state.git_head !== head,
-            totalFiles: state.total_files ?? 0,
-            totalLines: state.total_lines ?? 0,
-            partial: state.partial === true,
-          },
-          budgets: {
-            digestTokens: DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
-            rescanIntervalHours: rescanHours,
-            perAgent: config.openwolf.context.budgets ?? {},
-            state: {
-              statusTokens: handoff.tokens,
-              statusBudgetTokens: statusBudget,
-              statusOverBudget: handoff.overBudget,
-            },
-          },
-          handoff: {
-            statusPresent: handoff.present,
-            nextPhaseFilled: handoff.nextPhaseFilled,
-          },
-          injection: { injectedTokens, savedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource, savedBySource },
-          sessions: {
-            total: ledger.lifetime.total_sessions,
-            tracked: ledger.sessions.length,
-            stateFiles: sessionState.stateFiles,
-            latestStateAt: sessionState.latestStateAt,
-          },
-          warnings,
-        })
+        return respond(200, await dashboardContextHealthData(brain))
       }
       if (pathname === '/api/status') {
         const state = await brain.readScanState()
