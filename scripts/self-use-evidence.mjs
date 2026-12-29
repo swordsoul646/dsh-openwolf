@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
- * Generate the current self-use evidence block from the local token ledger.
+ * Generate one summary row for the release-time savings table in
+ * `docs/SELF-USE-EVIDENCE.md`.
  *
- * The report is written into `docs/SELF-USE-EVIDENCE.md` between the
- * `self-use-evidence:ledger` markers at the top. The archived historical
- * snapshots below are left untouched. This is a local pre-release step; CI
- * does not run it because the `.dshwolf/` data is not committed.
+ * The row is derived only from `.dshwolf/token-ledger.json` (injected and
+ * saved tokens). The summary table lives between the `self-use-evidence:summary`
+ * markers at the top; the archived historical snapshots below are untouched.
+ * Re-running the same version replaces its row; a new version is inserted at
+ * the top. This is a local pre-release step; CI does not run it because the
+ * `.dshwolf/` data is not committed.
  *
  * Usage: node scripts/self-use-evidence.mjs --version <version>
  *        [--dir <workspace>] [--out <file>] [--dry-run]
@@ -17,17 +20,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
 
-const SOURCE_LABELS = {
-  session_digest: '会话摘要',
-  instruction_reinjection: '指令重注入',
-  anatomy_hint: 'anatomy 提示',
-  self_read_governance: '自读治理',
-  duplicate_read_denied: '拒绝重复读',
-  bash_output_governor: 'bash 输出压缩',
-}
-
-const LEDGER_BEGIN = '<!-- self-use-evidence:ledger:begin -->'
-const LEDGER_END = '<!-- self-use-evidence:ledger:end -->'
+const SUMMARY_BEGIN = '<!-- self-use-evidence:summary:begin -->'
+const SUMMARY_END = '<!-- self-use-evidence:summary:end -->'
+const SUMMARY_HEADER = [
+  '| 检查日期 | 对应版本 | 统计会话 | 实测 token | 注入 token | 节省 token | 节省/注入 token |',
+  '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
+].join('\n')
 
 const USAGE = `usage: node scripts/self-use-evidence.mjs --version <version> [options]
 
@@ -35,7 +33,7 @@ const USAGE = `usage: node scripts/self-use-evidence.mjs --version <version> [op
                       version like 0.15.0 is also accepted)
   --dir <workspace>   workspace containing .dshwolf/ (default: repo root)
   --out <file>        output Markdown file (default: <dir>/docs/SELF-USE-EVIDENCE.md)
-  --dry-run           print the generated block without writing the file
+  --dry-run           print the summary row without writing the file
   -h, --help          show this help
 `
 
@@ -175,74 +173,61 @@ export function collectEvidence(dir) {
   }
 }
 
-function sourceText(sources, total) {
-  if (sources.length === 0) return '—'
-  return sources
-    .map(({ key, tokens }) => {
-      const name = SOURCE_LABELS[key] ?? key
-      const pct = total > 0 ? `${(tokens / total * 100).toFixed(1)}%` : '—'
-      return `${name} ${formatNumber(tokens)}（${pct}）`
-    })
-    .join('、')
+/**
+ * Render the release-time summary row shown in the top savings table.
+ */
+export function renderSummaryRow(data, { version, now = new Date() } = {}) {
+  const date = localIso(now).slice(0, 10)
+  const pair = data.injected > 0 || data.saved > 0
+    ? `${formatNumber(data.saved)} / ${formatNumber(data.injected)}`
+    : '—'
+  return `| ${date} | ${version} | ${formatNumber(data.sessionCount)} | ${formatNumber(data.measured)} | ${formatNumber(data.injected)} | ${formatNumber(data.saved)} | ${pair} |`
+}
+
+function summaryRowVersion(row) {
+  const cells = row.split('|').map((cell) => cell.trim())
+  return cells[2] ?? ''
+}
+
+function parseSummaryRows(inner) {
+  return inner
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('|'))
+    .filter((line) => !line.includes('检查日期'))
+    .filter((line) => line.replace(/[|\s:-]/g, '') !== '')
+}
+
+function summaryBlock(rows) {
+  return `${SUMMARY_BEGIN}\n${SUMMARY_HEADER}\n${rows.join('\n')}\n${SUMMARY_END}`
 }
 
 /**
- * Render the top ledger block, including its begin/end markers.
+ * Insert or replace one row in the top savings table.
  */
-export function renderEvidenceBlock(data, { version, now = new Date() } = {}) {
-  const stamp = localIso(now)
-  const ratio = data.measured > 0 ? `${(data.injected / data.measured * 100).toFixed(2)}%` : '—'
-  const lines = [
-    LEDGER_BEGIN,
-    '## 当前账本快照',
-    '',
-    `统计时点：${stamp}。${version ? `对应版本：${version}。` : ''}数据源：\`.dshwolf/token-ledger.json\`。`,
-    '',
-    '| 指标 | 数值 |',
-    '| --- | --- |',
-    `| 会话数（lifetime.total_sessions） | ${formatNumber(data.sessionCount)} |`,
-    `| 实测 token（sessions[].measured_tokens 合计） | ${formatNumber(data.measured)} |`,
-    `| 注入 token（lifetime.injected_tokens） | ${formatNumber(data.injected)}（占实测 ${ratio}） |`,
-    `| 节省 token（lifetime.saved_tokens，估算净值） | ${formatNumber(data.saved)} |`,
-    `| 净节省（节省 − 注入） | ${formatNumber(data.net)} |`,
-    `| 注入构成 | ${sourceText(data.injectedSources, data.injected)} |`,
-    `| 节省构成 | ${sourceText(data.savedSources, data.saved)} |`,
-    '',
-    '口径见文末「口径与局限」。',
-    '',
-    '### 数据检查',
-    '',
-  ]
-  if (data.warnings.length > 0) {
-    lines.push('- 数据检查警告：')
-    for (const warning of data.warnings) lines.push(`  - ${warning}`)
-  } else {
-    lines.push('- 无数据检查警告。')
+export function upsertSummaryRow(doc, row, version) {
+  const start = doc.indexOf(SUMMARY_BEGIN)
+  const end = doc.indexOf(SUMMARY_END, start)
+  if (start >= 0 && end > start) {
+    const inner = doc.slice(start + SUMMARY_BEGIN.length, end)
+    const rows = parseSummaryRows(inner)
+    const index = rows.findIndex((existing) => summaryRowVersion(existing) === version)
+    if (index >= 0) rows[index] = row
+    else rows.unshift(row)
+    return doc.slice(0, start) + summaryBlock(rows) + doc.slice(end + SUMMARY_END.length)
   }
-  lines.push(LEDGER_END)
-  return lines.join('\n')
-}
-
-/**
- * Replace the top ledger block, or insert it right after the document title.
- */
-export function upsertEvidenceBlock(doc, block) {
-  const cleanBlock = block.trim()
-  const start = doc.indexOf(LEDGER_BEGIN)
-  if (start >= 0) {
-    const endStart = doc.indexOf(LEDGER_END, start + LEDGER_BEGIN.length)
-    if (endStart < 0) throw new Error('found ledger begin marker but no end marker')
-    return doc.slice(0, start) + cleanBlock + doc.slice(endStart + LEDGER_END.length)
+  if (start >= 0 || end >= 0) {
+    throw new Error('summary table markers are incomplete')
   }
-  if (doc.includes(LEDGER_END)) throw new Error('found ledger end marker but no begin marker')
+  const block = summaryBlock([row])
   const heading = doc.match(/^# .*$/m)
   if (heading && heading.index !== undefined) {
     const insertAt = heading.index + heading[0].length
     const before = doc.slice(0, insertAt)
     const after = doc.slice(insertAt).replace(/^\n+/, '')
-    return `${before}\n\n${cleanBlock}\n${after ? `\n${after}` : ''}`
+    return `${before}\n\n${block}\n${after ? `\n${after}` : ''}`
   }
-  return `${cleanBlock}\n\n${doc}`
+  return `${block}\n\n${doc}`
 }
 
 function parseArgs(argv) {
@@ -299,9 +284,9 @@ function main() {
     const version = normalizeVersion(options.version)
     const now = new Date()
     const data = collectEvidence(dir)
-    const block = renderEvidenceBlock(data, { version, now })
+    const row = renderSummaryRow(data, { version, now })
     if (options.dryRun) {
-      process.stdout.write(`${block}\n`)
+      process.stdout.write(`${row}\n`)
       for (const warning of data.warnings) console.warn(`warning: ${warning}`)
       return
     }
@@ -309,9 +294,9 @@ function main() {
       throw new Error(`output document not found: ${out} (create it first or pass --out)`)
     }
     const doc = readFileSync(out, 'utf8')
-    const updated = upsertEvidenceBlock(doc, block)
+    const updated = upsertSummaryRow(doc, row, version)
     writeFileSync(out, updated, 'utf8')
-    console.log(`updated ledger snapshot ${version} in ${displayPath(out)}`)
+    console.log(`updated summary ${version} in ${displayPath(out)}`)
     printSummary(data)
   } catch (error) {
     console.error(`error: ${error.message}`)

@@ -1,26 +1,11 @@
 # 自用效果参考（Self-use evidence）
 
-<!-- self-use-evidence:ledger:begin -->
-## 当前账本快照
+## 节省表
 
-统计时点：2026-12-29T18:02:03+08:00。对应版本：v0.15.0。数据源：`.dshwolf/token-ledger.json`。
-
-| 指标 | 数值 |
-| --- | --- |
-| 会话数（lifetime.total_sessions） | 1 |
-| 实测 token（sessions[].measured_tokens 合计） | 264,203 |
-| 注入 token（lifetime.injected_tokens） | 0（占实测 0.00%） |
-| 节省 token（lifetime.saved_tokens，估算净值） | 0 |
-| 净节省（节省 − 注入） | 0 |
-| 注入构成 | — |
-| 节省构成 | — |
-
-口径见文末「口径与局限」。
-
-### 数据检查
-
-- 无数据检查警告。
-<!-- self-use-evidence:ledger:end -->
+<!-- self-use-evidence:summary:begin -->
+| 检查日期 | 对应版本 | 统计会话 | 实测 token | 注入 token | 节省 token | 节省/注入 token |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+<!-- self-use-evidence:summary:end -->
 
 ## 如何生成
 
@@ -30,7 +15,7 @@
 npm run evidence -- --version v0.15.0
 ```
 
-脚本（`scripts/self-use-evidence.mjs`）只读取工作区的 `.dshwolf/token-ledger.json`，把当前账本统计更新到顶部 `self-use-evidence:ledger` 块；不会改动下方的历史归档。`--dry-run` 只打印，`--dir`/`--out` 可指定工作区或输出文件。发布前运行一次（见 [RELEASING.md](RELEASING.md)），把改动随 release commit 提交。`.dshwolf/` 是本地大脑、不入库；CI 不运行这个脚本。
+脚本（`scripts/self-use-evidence.mjs`）只读取工作区的 `.dshwolf/token-ledger.json`，在发布时把该版本的一行统计写入顶部节省表（同版本替换、新版本前置）；不会改动下方的历史归档，也不生成逐项详情。`--dry-run` 只打印该行，`--dir`/`--out` 可指定工作区或输出文件。发布前运行一次（见 [RELEASING.md](RELEASING.md)），把改动随 release commit 提交。`.dshwolf/` 是本地大脑、不入库；CI 不运行这个脚本。
 
 ## 口径与局限
 
