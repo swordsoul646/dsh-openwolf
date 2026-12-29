@@ -219,3 +219,24 @@ test('a denied duplicate read is saved in the ledger and flushed at turn boundar
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('wolf_report surfaces saved tokens and their sources', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-report-saving-'))
+  try {
+    const brain = new WolfBrain(root, '.dshwolf')
+    await brain.ensure()
+    await brain.recordInjection('report-session', 'session_digest', 120)
+    await brain.recordSaving('report-session', 'duplicate_read_denied', 800)
+    await brain.recordSaving('report-session', 'bash_output_governor', 50)
+    const { tools } = await mount(root)
+    const result = await call(tools, 'wolf_report', {}, agentOf('report-session', root))
+    assert.notEqual(result.isError, true)
+    assert.equal(result.value?.totalSavedTokens, 850)
+    assert.equal(result.value?.totalInjectedTokens, 120)
+    assert.match(String(result.value?.report ?? ''), /saved by openwolf \(estimated\): ~850 tokens net/)
+    assert.match(String(result.value?.report ?? ''), /duplicate_read_denied ~800/)
+    assert.match(String(result.value?.report ?? ''), /bash_output_governor ~50/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

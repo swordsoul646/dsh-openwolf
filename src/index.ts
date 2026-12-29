@@ -2068,7 +2068,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   ctx.tools.register(defineTool({
     name: 'wolf_report',
     description:
-      'Report token usage for this workspace: the .dshwolf token ledger (per session, estimated) plus the current session measurement from the harness token meter when available. Also reports the cerebrum.md token size against its state budget, with a compression reminder when over.',
+      'Report token usage for this workspace: the .dshwolf token ledger (per session, estimated), injected and saved tokens, plus the current session measurement from the harness token meter when available. Also reports the cerebrum.md token size against its state budget, with a compression reminder when over.',
     parameters: {},
     output: {
       schema: {
@@ -2080,6 +2080,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           totalMeasuredTokens: { type: 'number' },
           currentSessionTokens: { type: 'number' },
           totalInjectedTokens: { type: 'number' },
+          totalSavedTokens: { type: 'number' },
           cerebrumTokens: { type: 'number' },
           cerebrumBudget: { type: 'number' },
           cerebrumOverBudget: { type: 'boolean' },
@@ -2095,12 +2096,23 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       const brain = await brainOf(root, workspace)
       if (brain === null) throw new Error('brain is disabled (brainEnabled=false)')
       const ledger = await brain.readLedger()
-      const sessions = ledger.sessions as Array<{ measured_tokens?: number; estimated_tokens?: number; injected_tokens?: number }>
+      const sessions = ledger.sessions as Array<{
+        measured_tokens?: number
+        estimated_tokens?: number
+        injected_tokens?: number
+        saved_tokens?: number
+      }>
       const totalMeasured = sessions.reduce((sum, s) => sum + (s.measured_tokens ?? 0), 0)
       const totalEstimated = sessions.reduce((sum, s) => sum + (s.estimated_tokens ?? 0), 0)
       const totalInjected = sessions.reduce((sum, s) => sum + (s.injected_tokens ?? 0), 0)
+      const totalSaved = ledger.lifetime.saved_tokens ?? sessions.reduce((sum, s) => sum + (s.saved_tokens ?? 0), 0)
       const injectedBySource = ledger.lifetime.injected_by_source ?? {}
       const injectedSources = Object.entries(injectedBySource)
+        .sort((a, b) => b[1] - a[1])
+        .map(([source, tokens]) => `${source} ~${tokens.toLocaleString()}`)
+        .join(', ')
+      const savedBySource = ledger.lifetime.saved_by_source ?? {}
+      const savedSources = Object.entries(savedBySource)
         .sort((a, b) => b[1] - a[1])
         .map(([source, tokens]) => `${source} ~${tokens.toLocaleString()}`)
         .join(', ')
@@ -2124,6 +2136,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         totalMeasured > 0 ? `measured (harness token meter): ~${totalMeasured.toLocaleString()} tokens` : `measured: none recorded yet`,
         totalEstimated > 0 ? `estimated (heuristic): ~${totalEstimated.toLocaleString()} tokens` : '',
         totalInjected > 0 ? `injected by openwolf: ~${totalInjected.toLocaleString()} tokens${injectedSources !== '' ? ` (${injectedSources})` : ''}` : '',
+        totalSaved > 0 ? `saved by openwolf (estimated): ~${totalSaved.toLocaleString()} tokens net${savedSources !== '' ? ` (${savedSources})` : ''}` : '',
         ...(currentTokens !== undefined ? [`current session: ~${currentTokens.toLocaleString()} tokens`] : []),
         `cerebrum: ~${cerebrum.tokens.toLocaleString()} tokens (budget ${cerebrum.budget})${cerebrum.overBudget ? ' — over budget; compress duplicate/outdated entries' : ''}`,
       ].filter((l) => l !== '')
@@ -2133,6 +2146,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
         ...(totalMeasured > 0 ? { totalMeasuredTokens: totalMeasured } : {}),
         ...(currentTokens !== undefined ? { currentSessionTokens: currentTokens } : {}),
         ...(totalInjected > 0 ? { totalInjectedTokens: totalInjected } : {}),
+        ...(totalSaved > 0 ? { totalSavedTokens: totalSaved } : {}),
         cerebrumTokens: cerebrum.tokens,
         cerebrumBudget: cerebrum.budget,
         cerebrumOverBudget: cerebrum.overBudget,
