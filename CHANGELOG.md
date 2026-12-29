@@ -7,6 +7,8 @@ promoted to `latest` when verified. Version history follows
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-30
+
 ### Added
 
 - **In-app side-panel dashboard.** The DSH client half now registers an

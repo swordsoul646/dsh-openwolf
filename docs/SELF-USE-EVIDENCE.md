@@ -5,6 +5,7 @@
 <!-- self-use-evidence:summary:begin -->
 | 检查日期 | 对应版本 | 统计会话 | 实测 token | 注入 token | 节省 token | 节省/注入 token |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-30 | v0.17.0 | 6 | 909,377 | 18,010 | 7,171 | 7,171 / 18,010 |
 <!-- self-use-evidence:summary:end -->
 
 ## 如何生成
