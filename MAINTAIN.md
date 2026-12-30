@@ -15,7 +15,7 @@
 | [docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md) | 与 openwolf 的版本对照表 |
 | [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md) | 本工程与上游的行为差异 |
 | [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md) | openwolf 2.0.1 → 2.5.3 变化与适配状态 |
-| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | 维护本仓库自身的自用效果参考（`npm run evidence -- --version vX.Y.Z` 更新） |
+| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | 已归档的旧代理口径历史快照（不再更新） |
 | [docs/OPENWOLF-PORT.md](docs/OPENWOLF-PORT.md) | v0.2 移植计划（历史快照） |
 | [docs/REPLICATION-REVIEW.md](docs/REPLICATION-REVIEW.md) | 复刻复盘（历史） |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | v0.2 路线图（历史提案） |
@@ -33,7 +33,7 @@ anatomy 提示、重复读拦截、会话摘要、STATUS/cerebrum/buglog、hando
 | 功能 | 现有范围 | 同步触发 |
 | --- | --- | --- |
 | Bash/`winbash` 输出治理 | `src/bash-governor.ts`（族感知压缩、原文缓存、bash 读去重）与 `bashOutput*` 配置 | openwolf 上游对应改动 |
-| 节省量计量 | token-ledger 的 `saved_tokens`/`saved_by_source`、`wolf_report` 的节省统计、`docs/SELF-USE-EVIDENCE.md` 节省表（发布前更新流程不变） | openwolf 上游对应改动 |
+| 节省量计量 | token-ledger 的 `saved_tokens`/`saved_by_source`、`wolf_report` 的节省统计（不生成发布用节省表） | openwolf 上游对应改动 |
 
 ## 工作原理
 
@@ -76,7 +76,7 @@ agent 不会重做已完成的工作
   `dsh.profile.bundles` 且其 bundle patch 插入了 `openwolf`）；
   `dshwolf harness clean --write` 备份后删除。实现见 `src/harness-profile.ts`：
   基于 yaml AST range 删除整行，保留其他注释与 `!!js` 表达式。
-- 上游 `dsh-openwolf` 与本包互斥（同 row id、同 10 个 `wolf_*` 工具、同 CLI、
+- 上游 `dsh-openwolf` 与本包互斥（同 row id、同 9 个 `wolf_*` 工具、同 CLI、
   同 `.dshwolf/`）。插件启动时若发现 `wolf_*` 已注册就抛错并提示只保留一个；
   `harness status` 标出同时存在两者的 profile。
 
@@ -151,23 +151,23 @@ provider 上报合计）：
 tokens，dsh-openwolf 净注入约 19.1k（0.49%）；当时留存的 7 个会话记录 44 次
 读取，其中 35 次是切片读，触及的 20 个文件若整文件读需 84.5k tokens。旧代理口径已归档；
 账本现在记录 `saved_tokens`（openwolf 自身的估算净值）。
-发布前用 `npm run evidence -- --version vX.Y.Z` 更新顶部账本快照，口径与局限见
-[docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md)。
+已归档的旧代理口径历史快照见 [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md)。
 
 插件每个会话新增什么：
 
 | 组件 | 频次 | 大小 |
 | --- | --- | --- |
 | 会话摘要（+维护提醒） | 会话开始 | ≤ 1,500 tokens（可配） |
-| 10 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
+| 9 个 `wolf_*` 工具 schema | **每个请求** | ≈ 1–2k tokens（KV-cache 前缀稳定） |
 | 2 条技能目录条目 | 会话基线 | ≈ 100 tokens |
 
 一次性小任务可考虑 `digestEnabled: false` / 调小 `maxMapBytes`。
 
 ## 安全
 
-- 仪表盘只绑定 127.0.0.1，所有 API 访问需要逐项目 token（timing-safe
-  比较）；token 可放 `--token-file`（`chmod 600`），不出现在命令行参数里。
+- 仪表盘数据路由是 DSH 自身 Web 服务上的同源 `/openwolf/api/*`，以
+  `auth: 'required'` 注册，沿用 DSH 登录态，不需要额外端口或逐项目 token；
+  原独立仪表盘服务器与 token 鉴权已在 0.17.0 移除。
 - 所有动态进程调用使用参数数组，任何地方都不做 shell 插值。
 - 所有文件访问都有路径穿越防护。
 - 密钥类文件（keys、keystores、凭据文件、`.npmrc`、`.env` 等）绝不进入索引、

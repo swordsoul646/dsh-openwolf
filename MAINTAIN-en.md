@@ -16,7 +16,7 @@ repository `swordsoul646/dsh-openwolf`); **upstream** is
 | [docs/VERSION-ALIGNMENT.md](docs/VERSION-ALIGNMENT.md) | version alignment with openwolf |
 | [docs/UPSTREAM-DIFF.md](docs/UPSTREAM-DIFF.md) | behavior differences from upstream |
 | [docs/OPENWOLF-2.5.3-GAP.md](docs/OPENWOLF-2.5.3-GAP.md) | openwolf 2.0.1 → 2.5.3 changes and adaptation status |
-| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | self-use evidence from maintaining this repo (`npm run evidence -- --version vX.Y.Z`) |
+| [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) | archived old-proxy historical snapshots (no longer updated) |
 | [docs/OPENWOLF-PORT.md](docs/OPENWOLF-PORT.md) | v0.2 port plan (historical snapshot) |
 | [docs/REPLICATION-REVIEW.md](docs/REPLICATION-REVIEW.md) | replication review (historical) |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | v0.2 roadmap (historical proposal) |
@@ -35,7 +35,7 @@ digest, STATUS/cerebrum/buglog, handoff) continue to be iterated.
 | Feature | Current scope | Sync trigger |
 | --- | --- | --- |
 | Bash/`winbash` output governance | `src/bash-governor.ts` (family-aware condensing, originals cache, bash read dedupe) and `bashOutput*` config | corresponding openwolf change |
-| Savings metering | token-ledger `saved_tokens`/`saved_by_source`, `wolf_report` savings stats, `docs/SELF-USE-EVIDENCE.md` savings table (pre-release update flow unchanged) | corresponding openwolf change |
+| Savings metering | token-ledger `saved_tokens`/`saved_by_source` and `wolf_report` savings stats (no release-time savings table) | corresponding openwolf change |
 
 ## How It Works
 
@@ -86,7 +86,7 @@ the model by the session-start digest, and the full map stays in
   `src/harness-profile.ts`: removal works on yaml AST ranges, one full line per
   node, preserving other comments and `!!js` expressions.
 - Upstream `dsh-openwolf` is mutually exclusive with this package (same row id,
-  same ten `wolf_*` tools, same CLI, same `.dshwolf/`). On startup the plugin
+  same nine `wolf_*` tools, same CLI, same `.dshwolf/`). On startup the plugin
   throws if `wolf_*` names are already registered, telling the user to keep
   only one; `harness status` flags profiles with both.
 
@@ -171,16 +171,16 @@ session reads multiple files or re-reads the same file. openwolf's field data
 usage, ~3.93M measured tokens, ~19.1k injected by dsh-openwolf (0.49%); the 7
 retained hook sessions recorded 44 reads, 35 of them ranged, and the 20 touched
 files would cost 84.5k tokens if read in full. The
-ledger now records `saved_tokens` directly (openwolf's own estimated net savings);
-run `npm run evidence -- --version vX.Y.Z` before a release to refresh the top ledger snapshot. See
-[docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) for scope and limits.
+ledger now records `saved_tokens` directly (openwolf's own estimated net savings).
+See [docs/SELF-USE-EVIDENCE.md](docs/SELF-USE-EVIDENCE.md) for the archived
+old-proxy historical snapshots.
 
 What the plugin adds per session:
 
 | Component | Per | Size |
 | --- | --- | --- |
 | Session digest (+ housekeeping reminder) | session start | ≤ 1,500 tokens (config) |
-| 10 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
+| 9 `wolf_*` tool schemas | every request | ≈ 1–2k tokens (KV-cache prefix-stable) |
 | 2 skill catalog entries | session baseline | ≈ 100 tokens |
 
 For one-shot tiny tasks, consider `digestEnabled: false` / a smaller
@@ -188,9 +188,10 @@ For one-shot tiny tasks, consider `digestEnabled: false` / a smaller
 
 ## Security
 
-- The dashboard binds to 127.0.0.1 and requires a per-project token
-  (timing-safe comparison) for all API access; the token may live in a
-  `--token-file` (created `chmod 600`) so it never appears on argv.
+- The in-app dashboard data routes are same-origin `/openwolf/api/*` on DSH's
+  own web server, registered with `auth: 'required'`; access uses the DSH
+  owner session, with no extra port or per-project token. The old standalone
+  dashboard server and its token auth were removed in 0.17.0.
 - Every dynamic process invocation uses argument arrays; no shell
   interpolation anywhere.
 - Path traversal guards on all file access.

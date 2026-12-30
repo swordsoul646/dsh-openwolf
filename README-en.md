@@ -105,7 +105,8 @@ code):
   instead of rediscovering it.
 - **Token utilization.** Repeated reads are caught, whole-file reads become
   targeted slice reads, and real usage is measured from the harness token
-  meter so you can verify the savings instead of trusting an estimate.
+  meter so you can inspect the recorded injection and savings instead of
+  trusting an estimate.
 
 ## Quick Start
 
