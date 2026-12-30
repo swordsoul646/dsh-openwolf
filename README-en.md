@@ -411,7 +411,6 @@ configuration can still be overridden in your profile's `cordis.patch.yml`
     bashOutputMode: on        # off | suggest | on (test/build are advisory by default)
     bashOutputThresholdTokens: 2000
     bashOutputMinSavingsRatio: 0.3
-    autoRescanMinutes: 0      # auto-rescan cached roots every N minutes (0 = off)
 ```
 
 ### Memory writes and auto-archive

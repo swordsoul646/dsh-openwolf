@@ -9,6 +9,9 @@ promoted to `latest` when verified. Version history follows
 
 ### Removed
 
+- **Auto-rescan timer.** The `autoRescanMinutes` option and its in-process
+  periodic rescan are removed; freshness stays with the file watcher and the
+  incremental cold-start refresh from the durable index.
 - **Release-time savings table.** The generated summary table in
   `docs/SELF-USE-EVIDENCE.md`, its `npm run evidence` script and test are
   removed; the document is archived and keeps only the old-proxy historical

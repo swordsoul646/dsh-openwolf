@@ -366,7 +366,6 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
     bashOutputMode: on        # off | suggest | on（test/build 默认仅建议）
     bashOutputThresholdTokens: 2000
     bashOutputMinSavingsRatio: 0.3
-    autoRescanMinutes: 0      # 每 N 分钟自动重扫缓存根（0 = 关）
 ```
 
 ### 记忆写入与自动归档

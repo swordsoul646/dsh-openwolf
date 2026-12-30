@@ -64,7 +64,6 @@ if (loader !== undefined) {
         // Code map and files.
         { key: 'maxMapBytes', group: 'map', kind: 'number' },
         { key: 'rescanIntervalHours', group: 'map', kind: 'number' },
-        { key: 'autoRescanMinutes', group: 'map', kind: 'number' },
         { key: 'watch', group: 'map', kind: 'bool' },
         { key: 'symbolThresholdTokens', group: 'map', kind: 'number' },
         { key: 'symbols', group: 'map', kind: 'bool' },
@@ -144,7 +143,6 @@ if (loader !== undefined) {
         'f.reinjectionInterval': '规则重申间隔（工具调用数，0 关闭）',
         'f.maxMapBytes': '地图大小上限（字节）',
         'f.rescanIntervalHours': '摘要过期检查（小时）',
-        'f.autoRescanMinutes': '自动重扫间隔（分钟，0 关闭）',
         'f.watch': '监听文件变化',
         'f.symbolThresholdTokens': '符号提示阈值（token）',
         'f.symbols': '提取符号',
@@ -243,7 +241,6 @@ if (loader !== undefined) {
         'f.reinjectionInterval': 'Rule reinjection interval (tool calls, 0 = off)',
         'f.maxMapBytes': 'Map size limit (bytes)',
         'f.rescanIntervalHours': 'Digest staleness check (hours)',
-        'f.autoRescanMinutes': 'Auto-rescan interval (minutes, 0 = off)',
         'f.watch': 'Watch file changes',
         'f.symbolThresholdTokens': 'Symbol hint threshold (tokens)',
         'f.symbols': 'Extract symbols',

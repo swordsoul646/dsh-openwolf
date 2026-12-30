@@ -140,8 +140,6 @@ export interface Config {
   compactionSurvival: boolean
   /** Register the bundled skills (wolf-security-audit, wolf-reframe). */
   skillsEnabled: boolean
-  /** Auto-rescan cached roots every N minutes (0 = off). */
-  autoRescanMinutes: number
   /** Master switch; false disables dsh-openwolf in every workspace. */
   enabled: boolean
   /** `all` = every workspace, `only` = listed workspaces, `except` = all but listed. */
@@ -211,7 +209,6 @@ export const Config: Schema<any, any> = Schema.object({
   interceptWrites: Schema.boolean().default(true).volatile(),
   compactionSurvival: Schema.boolean().default(true).volatile(),
   skillsEnabled: Schema.boolean().default(true).volatile(),
-  autoRescanMinutes: Schema.number().min(0).max(24 * 60).default(0).volatile(),
   enabled: Schema.boolean().default(true).description('Enable dsh-openwolf (master switch).').volatile(),
   workspaceMode: Schema.union(['all', 'only', 'except']).default('all').description('Workspace scope: all workspaces, only the listed ones, or all except the listed ones.').volatile(),
   workspaces: Schema.array(String).default([]).description('Workspace root paths used by workspaceMode (one path per entry; ~ is expanded).').volatile(),
@@ -727,27 +724,6 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       'openwolf: /wolf-cli command',
     )
   })
-
-  // ── auto-rescan: keep cached roots fresh without tool calls ───────────
-  const scheduleAutoRescan = (): void => {
-    // Re-read on every arm so a live settings change is picked up at the next tick.
-    const minutes = config.autoRescanMinutes
-    if (!Number.isFinite(minutes) || minutes <= 0) return
-    const timer = setTimeout(() => {
-      timers.delete(timer)
-      scheduleAutoRescan()
-      if (!config.enabled) return
-      for (const root of [...cache.keys()]) {
-        if (!workspaceEnabled(root, rootWorkspace.get(root)?.id)) continue
-        void refresh(root).catch((err: unknown) => {
-          console.warn(`[dsh-openwolf] auto-rescan failed for ${root}: ${err instanceof Error ? err.message : String(err)}`)
-        })
-      }
-    }, minutes * 60_000)
-    timer.unref?.() // one-shot processes can still exit
-    timers.add(timer)
-  }
-  scheduleAutoRescan()
 
   // ── session digest injection ──────────────────────────────────────────
   // DSH >= 0.4 publishes `agent/created` (serial and awaited, carrying `source`);
