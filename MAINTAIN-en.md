@@ -24,6 +24,19 @@ repository `swordsoul646/dsh-openwolf`); **upstream** is
 | [docs/RELEASING.md](docs/RELEASING.md) | release flow (tag-triggered npm trusted publishing) |
 | [CHANGELOG.md](CHANGELOG.md) | version history |
 
+## Frozen scope (no active iteration)
+
+These keep their current implementation and defaults with no active iteration (no
+new work, no enhancements); sync only when the openwolf project later ships a
+corresponding change. Freezing is neither removal nor a default change. Core
+features (pre-indexing, anatomy hints, duplicate-read interception, session
+digest, STATUS/cerebrum/buglog, handoff) continue to be iterated.
+
+| Feature | Current scope | Sync trigger |
+| --- | --- | --- |
+| Bash/`winbash` output governance | `src/bash-governor.ts` (family-aware condensing, originals cache, bash read dedupe) and `bashOutput*` config | corresponding openwolf change |
+| Savings metering | token-ledger `saved_tokens`/`saved_by_source`, `wolf_report` savings stats, `docs/SELF-USE-EVIDENCE.md` savings table (pre-release update flow unchanged) | corresponding openwolf change |
+
 ## How It Works
 
 ```

@@ -23,6 +23,18 @@
 | [docs/RELEASING.md](docs/RELEASING.md) | 发版流程（tag 触发的 npm trusted publishing） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本记录 |
 
+## 冻结项（停止主动迭代）
+
+以下功能保留现有实现与默认行为，不再主动迭代（不新增、不增强）；仅当 openwolf
+上游之后出现对应变化时同步。冻结不等于删除或改默认值。其余核心功能（预索引、
+anatomy 提示、重复读拦截、会话摘要、STATUS/cerebrum/buglog、handoff）继续正常
+迭代。
+
+| 功能 | 现有范围 | 同步触发 |
+| --- | --- | --- |
+| Bash/`winbash` 输出治理 | `src/bash-governor.ts`（族感知压缩、原文缓存、bash 读去重）与 `bashOutput*` 配置 | openwolf 上游对应改动 |
+| 节省量计量 | token-ledger 的 `saved_tokens`/`saved_by_source`、`wolf_report` 的节省统计、`docs/SELF-USE-EVIDENCE.md` 节省表（发布前更新流程不变） | openwolf 上游对应改动 |
+
 ## 工作原理
 
 ```

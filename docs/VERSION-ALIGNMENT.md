@@ -27,3 +27,6 @@
 - “对齐”指可移植行为；宿主专属项（Claude Code/Codex/OpenCode/Gemini/Cursor/
   Antigravity 接口、后台运行时更新等）不移植，见 GAP 的 P3 一节。
 - 本工程与上游的行为差异另见 [UPSTREAM-DIFF.md](UPSTREAM-DIFF.md)。
+- 已停止主动迭代：Bash/`winbash` 输出治理与节省量计量（`saved_tokens` 等）保留
+  现状，仅随 openwolf 上游对应变化同步；范围决定见 [MAINTAIN.md](../MAINTAIN.md)
+  的「冻结项」。
