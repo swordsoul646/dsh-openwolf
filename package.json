@@ -29,7 +29,6 @@
     "scripts": {
         "build": "tsc -p tsconfig.json && node scripts/copy-client.mjs",
         "prepare": "tsc -p tsconfig.json && node scripts/copy-client.mjs",
-        "evidence": "node scripts/self-use-evidence.mjs",
         "typecheck": "tsc -p tsconfig.json --noEmit",
         "test": "node --test \"test/**/*.test.ts\"",
         "prepublishOnly": "node scripts/inject-npm-readme.mjs inject",

@@ -7,6 +7,13 @@ promoted to `latest` when verified. Version history follows
 
 ## [Unreleased]
 
+### Removed
+
+- **Release-time savings table.** The generated summary table in
+  `docs/SELF-USE-EVIDENCE.md`, its `npm run evidence` script and test are
+  removed; the document is archived and keeps only the old-proxy historical
+  snapshots.
+
 ## [0.17.0] — 2026-12-30
 
 ### Added
