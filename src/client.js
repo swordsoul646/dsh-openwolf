@@ -337,12 +337,13 @@ if (loader !== undefined) {
         'section.activity': '活动时间线',
         'section.bugs': 'Bug 记录',
         'label.workspace': '工作区',
-        'label.sessions': '会话数',
-        'label.measured': '实测 token',
+        'label.sessions': '会话数（累计）',
+        'label.measured': '实测 token（保留窗口）',
         'label.estimated': '估算 token',
-        'label.injected': '注入 token',
-        'label.saved': '节省 token（估算）',
-        'label.overhead': '注入 / 实测',
+        'label.injected': '注入 token（累计）',
+        'label.saved': '节省 token（累计估算）',
+        'label.overhead': '注入 / 实测（保留窗口）',
+        'label.windowNote': '实测、估算与开销比只统计账本保留的最近 {sessions} 个会话（上限 {cap}）；注入、节省与会话数为累计值。',
         'label.status': '状态',
         'label.healthy': '健康',
         'label.attention': '需关注',
@@ -395,12 +396,13 @@ if (loader !== undefined) {
         'section.activity': 'Activity timeline',
         'section.bugs': 'Bugs',
         'label.workspace': 'Workspace',
-        'label.sessions': 'Sessions',
-        'label.measured': 'Measured tokens',
+        'label.sessions': 'Sessions (lifetime)',
+        'label.measured': 'Measured tokens (retained)',
         'label.estimated': 'Estimated tokens',
-        'label.injected': 'Injected tokens',
-        'label.saved': 'Saved tokens (est.)',
-        'label.overhead': 'Injected / measured',
+        'label.injected': 'Injected tokens (lifetime)',
+        'label.saved': 'Saved tokens (est., lifetime)',
+        'label.overhead': 'Injected / measured (retained)',
+        'label.windowNote': 'Measured, estimated, and the ratio cover only the newest {sessions} retained ledger sessions (cap {cap}); injected, saved, and sessions are lifetime totals.',
         'label.status': 'Status',
         'label.healthy': 'Healthy',
         'label.attention': 'Needs attention',
@@ -962,139 +964,144 @@ if (loader !== undefined) {
             body))
       }
 
-            /** Compact number formatting for the dashboard panel. */
-            function dashNumber(value) {
-              const number = Number(value)
-              return Number.isFinite(number) ? number.toLocaleString() : '0'
-            }
-      
-            /** Local date-time string for a dashboard timestamp. */
-            function dashTime(value) {
-              if (typeof value !== 'string' || value === '') return ''
-              const date = new Date(value)
-              return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
-            }
-      
-            /** Percentage label for the injection overhead ratio. */
-            function dashPercent(ratio) {
-              return typeof ratio === 'number' && Number.isFinite(ratio) ? (ratio * 100).toFixed(1) + '%' : '—'
-            }
-      
-            /** Same-origin JSON fetch for the in-app dashboard routes. */
-            async function dashboardFetchJson(path) {
-              const response = await fetch(path, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
-              if (!response.ok) {
-                let message = 'HTTP ' + response.status
-                try {
-                  const body = await response.json()
-                  if (body && typeof body.error === 'string' && body.error !== '') message = body.error
-                } catch {
-                  // non-JSON error body
-                }
-                throw new Error(message)
-              }
-              return response.json()
-            }
-      
-            function dashMetric(label, value) {
-              return h('div', { className: 'ow-dash-metric' },
-                h('div', { className: 'ow-dash-metric-label' }, label),
-                h('div', { className: 'ow-dash-metric-value' }, value))
-            }
-      
-            function dashTable(rows) {
-              return h('table', { className: 'ow-dash-table' },
-                h('tbody', null, rows.map(([key, value]) => h('tr', { key },
-                  h('td', null, key),
-                  h('td', { className: 'ow-dash-num' }, value)))))
-            }
-      
-            function dashSourceTable(title, t, rows) {
-              return h('div', { className: 'ow-dash-sub' },
-                h('h3', null, title),
-                rows.length === 0
-                  ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
-                  : h('table', { className: 'ow-dash-table' },
-                      h('thead', null, h('tr', null,
-                        h('th', null, t('label.source')),
-                        h('th', { className: 'ow-dash-num' }, t('label.tokens')))),
-                      h('tbody', null, rows.map(([source, tokens]) => h('tr', { key: source },
-                        h('td', null, source),
-                        h('td', { className: 'ow-dash-num' }, dashNumber(tokens)))))))
-            }
-      
-            function renderDashboardTokens(t, report) {
-              const injectedRows = Object.entries(report.injectedBySource || {}).sort((a, b) => b[1] - a[1])
-              const savedRows = Object.entries(report.savedBySource || {}).sort((a, b) => b[1] - a[1])
-              return h('section', { className: 'ow-dash-section' },
-                h('h2', { className: 'ow-dash-section-title' }, t('section.tokens')),
-                h('div', { className: 'ow-dash-metrics' },
-                  dashMetric(t('label.sessions'), dashNumber(report.totalSessions)),
-                  dashMetric(t('label.measured'), dashNumber(report.measuredTokens) + ' tok'),
-                  dashMetric(t('label.injected'), dashNumber(report.injectedTokens) + ' tok'),
-                  dashMetric(t('label.saved'), dashNumber(report.savedTokens) + ' tok'),
-                  dashMetric(t('label.overhead'), dashPercent(report.overheadRatio))),
-                h('div', { className: 'ow-dash-columns' },
-                  dashSourceTable(t('label.bySource'), t, injectedRows),
-                  dashSourceTable(t('label.savedBySource'), t, savedRows)))
-            }
-      
-            function renderDashboardHealth(t, health) {
-              const scan = health.scan || {}
-              const budgets = health.budgets || {}
-              const state = budgets.state || {}
-              const handoff = health.handoff || {}
-              const sessions = health.sessions || {}
-              const warnings = Array.isArray(health.warnings) ? health.warnings : []
-              const scanRows = [
-                [t('label.lastScanned'), scan.lastScanned ? dashTime(scan.lastScanned) : t('label.never')],
-                [t('label.scanAge'), typeof scan.ageHours === 'number' ? scan.ageHours + 'h' : '—'],
-                [t('label.fresh'), scan.fresh ? t('label.yes') : t('label.no')],
-                [t('label.files'), dashNumber(scan.totalFiles)],
-                [t('label.lines'), dashNumber(scan.totalLines)],
-                [t('label.gitHead'), scan.gitHeadMoved ? t('label.yes') : t('label.no')],
-                [t('label.stale'), scan.staleReason || t('label.none')],
-                [t('label.partial'), scan.partial ? t('label.yes') : t('label.no')],
-              ]
-              const budgetRows = [
-                [t('label.digestBudget'), dashNumber(budgets.digestTokens) + ' tok'],
-                [t('label.rescanInterval'), String(budgets.rescanIntervalHours) + 'h'],
-                [t('label.statusTokens'), dashNumber(state.statusTokens) + ' / ' + dashNumber(state.statusBudgetTokens) + ' tok' + (state.statusOverBudget ? ' · ' + t('label.overBudget') : '')],
-                [t('label.nextPhase'), handoff.nextPhaseFilled ? t('label.yes') : t('label.no')],
-              ]
-              const sessionRows = [
-                [t('label.sessions'), dashNumber(sessions.total)],
-                [t('label.ledgerSessions'), dashNumber(sessions.tracked)],
-                [t('label.stateFiles'), dashNumber(sessions.stateFiles)],
-                [t('label.latestState'), sessions.latestStateAt ? dashTime(sessions.latestStateAt) : t('label.never')],
-              ]
-              return h('section', { className: 'ow-dash-section' },
-                h('div', { className: 'ow-dash-section-head' },
-                  h('h2', { className: 'ow-dash-section-title' }, t('section.health')),
-                  h('span', { className: 'ow-dash-badge ' + (health.ok ? 'ok' : 'warn') },
-                    health.ok ? t('label.healthy') : t('label.attention'))),
-                h('div', { className: 'ow-dash-columns' },
-                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.scan')), dashTable(scanRows)),
-                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.budgets')), dashTable(budgetRows)),
-                  h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.sessions')), dashTable(sessionRows))),
-                h('div', { className: 'ow-dash-sub' },
-                  h('h3', null, t('label.warnings')),
-                  warnings.length === 0
-                    ? h('p', { className: 'ow-dash-muted' }, t('label.noWarnings'))
-                    : h('ul', { className: 'ow-dash-warnings' },
-                        warnings.map((warning, index) => h('li', { key: index }, warning)))))
-            }
-      
-            /** Sidebar glyph for the dashboard panel entry. */
-            function WolfPanelIcon(props) {
-              const size = typeof props.size === 'number' ? props.size : 16
-              return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { display: 'block' } },
-                h('path', {
-                  d: 'M2 8c1.5-2.8 3.8-4.2 6-4.2S12.5 5.2 14 8c-1.5 2.8-3.8 4.2-6 4.2S3.5 10.8 2 8Z',
-                  stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
-                }),
-                h('circle', { cx: 8, cy: 8, r: 1.8, fill: 'currentColor' }))
-            }
+      /** Compact number formatting for the dashboard panel. */
+      function dashNumber(value) {
+        const number = Number(value)
+        return Number.isFinite(number) ? number.toLocaleString() : '0'
+      }
+
+      /** Local date-time string for a dashboard timestamp. */
+      function dashTime(value) {
+        if (typeof value !== 'string' || value === '') return ''
+        const date = new Date(value)
+        return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+      }
+
+      /** Percentage label for the injection overhead ratio. */
+      function dashPercent(ratio) {
+        return typeof ratio === 'number' && Number.isFinite(ratio) ? (ratio * 100).toFixed(1) + '%' : '—'
+      }
+
+      /** Same-origin JSON fetch for the in-app dashboard routes. */
+      async function dashboardFetchJson(path) {
+        const response = await fetch(path, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+        if (!response.ok) {
+          let message = 'HTTP ' + response.status
+          try {
+            const body = await response.json()
+            if (body && typeof body.error === 'string' && body.error !== '') message = body.error
+          } catch {
+            // non-JSON error body
+          }
+          throw new Error(message)
+        }
+        return response.json()
+      }
+
+      function dashMetric(label, value) {
+        return h('div', { className: 'ow-dash-metric' },
+          h('div', { className: 'ow-dash-metric-label' }, label),
+          h('div', { className: 'ow-dash-metric-value' }, value))
+      }
+
+      function dashTable(rows) {
+        return h('table', { className: 'ow-dash-table' },
+          h('tbody', null, rows.map(([key, value]) => h('tr', { key },
+            h('td', null, key),
+            h('td', { className: 'ow-dash-num' }, value)))))
+      }
+
+      function dashSourceTable(title, t, rows) {
+        return h('div', { className: 'ow-dash-sub' },
+          h('h3', null, title),
+          rows.length === 0
+            ? h('p', { className: 'ow-dash-muted' }, t('label.none'))
+            : h('table', { className: 'ow-dash-table' },
+                h('thead', null, h('tr', null,
+                  h('th', null, t('label.source')),
+                  h('th', { className: 'ow-dash-num' }, t('label.tokens')))),
+                h('tbody', null, rows.map(([source, tokens]) => h('tr', { key: source },
+                  h('td', null, source),
+                  h('td', { className: 'ow-dash-num' }, dashNumber(tokens)))))))
+      }
+
+      function renderDashboardTokens(t, report) {
+        const injectedRows = Object.entries(report.injectedBySource || {}).sort((a, b) => b[1] - a[1])
+        const savedRows = Object.entries(report.savedBySource || {}).sort((a, b) => b[1] - a[1])
+        const window = report.window || {}
+        return h('section', { className: 'ow-dash-section' },
+          h('h2', { className: 'ow-dash-section-title' }, t('section.tokens')),
+          h('div', { className: 'ow-dash-metrics' },
+            dashMetric(t('label.sessions'), dashNumber(report.totalSessions)),
+            dashMetric(t('label.measured'), dashNumber(report.measuredTokens) + ' tok'),
+            dashMetric(t('label.injected'), dashNumber(report.injectedTokens) + ' tok'),
+            dashMetric(t('label.saved'), dashNumber(report.savedTokens) + ' tok'),
+            dashMetric(t('label.overhead'), dashPercent(report.overheadRatio))),
+          h('p', { className: 'ow-dash-muted' }, t('label.windowNote', {
+            sessions: dashNumber(window.retainedSessions ?? 0),
+            cap: dashNumber(window.sessionCap ?? 0),
+          })),
+          h('div', { className: 'ow-dash-columns' },
+            dashSourceTable(t('label.bySource'), t, injectedRows),
+            dashSourceTable(t('label.savedBySource'), t, savedRows)))
+      }
+
+      function renderDashboardHealth(t, health) {
+        const scan = health.scan || {}
+        const budgets = health.budgets || {}
+        const state = budgets.state || {}
+        const handoff = health.handoff || {}
+        const sessions = health.sessions || {}
+        const warnings = Array.isArray(health.warnings) ? health.warnings : []
+        const scanRows = [
+          [t('label.lastScanned'), scan.lastScanned ? dashTime(scan.lastScanned) : t('label.never')],
+          [t('label.scanAge'), typeof scan.ageHours === 'number' ? scan.ageHours + 'h' : '—'],
+          [t('label.fresh'), scan.fresh ? t('label.yes') : t('label.no')],
+          [t('label.files'), dashNumber(scan.totalFiles)],
+          [t('label.lines'), dashNumber(scan.totalLines)],
+          [t('label.gitHead'), scan.gitHeadMoved ? t('label.yes') : t('label.no')],
+          [t('label.stale'), scan.staleReason || t('label.none')],
+          [t('label.partial'), scan.partial ? t('label.yes') : t('label.no')],
+        ]
+        const budgetRows = [
+          [t('label.digestBudget'), dashNumber(budgets.digestTokens) + ' tok'],
+          [t('label.rescanInterval'), String(budgets.rescanIntervalHours) + 'h'],
+          [t('label.statusTokens'), dashNumber(state.statusTokens) + ' / ' + dashNumber(state.statusBudgetTokens) + ' tok' + (state.statusOverBudget ? ' · ' + t('label.overBudget') : '')],
+          [t('label.nextPhase'), handoff.nextPhaseFilled ? t('label.yes') : t('label.no')],
+        ]
+        const sessionRows = [
+          [t('label.sessions'), dashNumber(sessions.total)],
+          [t('label.ledgerSessions'), dashNumber(sessions.tracked)],
+          [t('label.stateFiles'), dashNumber(sessions.stateFiles)],
+          [t('label.latestState'), sessions.latestStateAt ? dashTime(sessions.latestStateAt) : t('label.never')],
+        ]
+        return h('section', { className: 'ow-dash-section' },
+          h('div', { className: 'ow-dash-section-head' },
+            h('h2', { className: 'ow-dash-section-title' }, t('section.health')),
+            h('span', { className: 'ow-dash-badge ' + (health.ok ? 'ok' : 'warn') },
+              health.ok ? t('label.healthy') : t('label.attention'))),
+          h('div', { className: 'ow-dash-columns' },
+            h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.scan')), dashTable(scanRows)),
+            h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.budgets')), dashTable(budgetRows)),
+            h('div', { className: 'ow-dash-sub' }, h('h3', null, t('label.sessions')), dashTable(sessionRows))),
+          h('div', { className: 'ow-dash-sub' },
+            h('h3', null, t('label.warnings')),
+            warnings.length === 0
+              ? h('p', { className: 'ow-dash-muted' }, t('label.noWarnings'))
+              : h('ul', { className: 'ow-dash-warnings' },
+                  warnings.map((warning, index) => h('li', { key: index }, warning)))))
+      }
+
+      /** Sidebar glyph for the dashboard panel entry. */
+      function WolfPanelIcon(props) {
+        const size = typeof props.size === 'number' ? props.size : 16
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { display: 'block' } },
+          h('path', {
+            d: 'M2 8c1.5-2.8 3.8-4.2 6-4.2S12.5 5.2 14 8c-1.5 2.8-3.8 4.2-6 4.2S3.5 10.8 2 8Z',
+            stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+          }),
+          h('circle', { cx: 8, cy: 8, r: 1.8, fill: 'currentColor' }))
+      }
 
       const DASH_TABS = ['tokens', 'health', 'anatomy', 'activity', 'bugs']
 
@@ -1153,7 +1160,7 @@ if (loader !== undefined) {
       }
 
 
-            /** Right-sidebar dashboard tab: tokens, health, anatomy, activity, bugs. */
+      /** Right-sidebar dashboard tab: tokens, health, anatomy, activity, bugs. */
       function DashboardPanel(props) {
         const t = props.t
         const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
@@ -1171,8 +1178,9 @@ if (loader !== undefined) {
         const seq = React.useRef(0)
         const lastSession = React.useRef(sessionId)
 
-        async function load(showLoading, force, tab) {
-          if (!force && inflight.current) return
+        // supersede bypasses the in-flight guard; the seq check discards stale results.
+        async function load(showLoading, supersede, tab) {
+          if (!supersede && inflight.current) return
           const mySeq = ++seq.current
           inflight.current = true
           if (showLoading) setLoading(true)

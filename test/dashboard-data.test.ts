@@ -43,6 +43,46 @@ test('dashboard report data summarizes the token ledger', async () => {
   assert.equal(report.injectedTokens, 250)
 })
 
+test('dashboard report keeps lifetime totals apart from the retained-session window', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'openwolf-dashdata-window-'))
+  try {
+    const local = new WolfBrain(root, '.dshwolf')
+    await local.ensure()
+    await writeFile(join(root, '.dshwolf', 'token-ledger.json'), JSON.stringify({
+      version: 1,
+      lifetime: {
+        total_sessions: 600,
+        injected_tokens: 5000,
+        injected_by_source: { session_digest: 5000 },
+        saved_tokens: 2000,
+        saved_by_source: { duplicate_read_denied: 2000 },
+      },
+      sessions: [
+        { session_id: 'a', measured_tokens: 10_000, injected_tokens: 100, saved_tokens: 50 },
+        { session_id: 'b', measured_tokens: 5_000, injected_tokens: 300, saved_tokens: 150 },
+      ],
+    }))
+    const report = await dashboardReportData(local)
+    assert.equal(report.totalSessions, 600)
+    assert.equal(report.injectedTokens, 5000, 'lifetime injected tokens, not the retained sum')
+    assert.equal(report.savedTokens, 2000)
+    assert.equal(report.measuredTokens, 15_000)
+    assert.ok(Math.abs(report.overheadRatio - 400 / 15_000) < 1e-9, 'ratio uses the retained window')
+    assert.equal(report.window.retainedSessions, 2)
+    assert.equal(report.window.sessionCap, 500)
+    assert.equal(report.window.injectedTokens, 400)
+    assert.equal(report.window.measuredTokens, 15_000)
+    const health = await dashboardContextHealthData(local)
+    assert.equal(health.injection.injectedTokens, 5000)
+    assert.equal(health.injection.window.injectedTokens, 400)
+    assert.ok(Math.abs(health.injection.overheadRatio - 400 / 15_000) < 1e-9)
+    assert.equal(health.sessions.total, 600)
+    assert.equal(health.sessions.tracked, 2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('dashboard context-health data summarizes scan, budgets, injection and sessions', async () => {
   await brain.updateSession('health-session', () => {})
   const h = await dashboardContextHealthData(brain)

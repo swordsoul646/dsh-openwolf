@@ -58,6 +58,8 @@ export const DEFAULT_SESSION_DIGEST_BUDGET_TOKENS = 1500
 export const DEFAULT_RESCAN_INTERVAL_HOURS = 6
 /** Default file token count above which symbols are indexed for hints. */
 export const DEFAULT_SYMBOL_THRESHOLD_TOKENS = 500
+/** Hard cap on retained ledger session rows (lifetime totals keep counting). */
+export const LEDGER_SESSION_CAP = 500
 
 /** Defaults, matching the behavioral spec of the reference implementation. */
 export const DEFAULT_CONFIG: BrainConfig = {
@@ -708,9 +710,6 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
 
   // ── token ledger ──────────────────────────────────────────────────────
 
-  /** Hard cap on retained ledger rows; older rows are dropped on write. */
-  private static readonly LEDGER_CAP = 500
-
   /** Upsert a session's usage into the ledger; appends a new entry on first sight. */
   async recordSessionUsage(sessionId: string, agent: string | undefined, measured: number, at?: string): Promise<void> {
     await this.withLock(async () => {
@@ -733,8 +732,8 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       // Cap the retained rows so a long-lived profile can't grow the ledger
       // forever. The lifetime counter keeps the true unique-session total; a
       // session_id dropped here and seen again later recounts as new (rare).
-      if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
-        ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
+      if (ledger.sessions.length > LEDGER_SESSION_CAP) {
+        ledger.sessions = ledger.sessions.slice(-LEDGER_SESSION_CAP)
       }
       // Heal ledgers written before injection-created sessions were counted:
       // the true unique total can never be below the retained row count.
@@ -768,8 +767,8 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       ledger.lifetime.injected_tokens = (ledger.lifetime.injected_tokens ?? 0) + amount
       ledger.lifetime.injected_by_source = { ...(ledger.lifetime.injected_by_source ?? {}) }
       ledger.lifetime.injected_by_source[source] = (ledger.lifetime.injected_by_source[source] ?? 0) + amount
-      if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
-        ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
+      if (ledger.sessions.length > LEDGER_SESSION_CAP) {
+        ledger.sessions = ledger.sessions.slice(-LEDGER_SESSION_CAP)
       }
       ledger.lifetime.total_sessions = Math.max(
         ledger.lifetime.total_sessions ?? 0,
@@ -801,8 +800,8 @@ It keeps a code-map second brain in \`.dshwolf/\`. Follow this protocol:
       ledger.lifetime.saved_tokens = (ledger.lifetime.saved_tokens ?? 0) + amount
       ledger.lifetime.saved_by_source = { ...(ledger.lifetime.saved_by_source ?? {}) }
       ledger.lifetime.saved_by_source[source] = (ledger.lifetime.saved_by_source[source] ?? 0) + amount
-      if (ledger.sessions.length > WolfBrain.LEDGER_CAP) {
-        ledger.sessions = ledger.sessions.slice(-WolfBrain.LEDGER_CAP)
+      if (ledger.sessions.length > LEDGER_SESSION_CAP) {
+        ledger.sessions = ledger.sessions.slice(-LEDGER_SESSION_CAP)
       }
       ledger.lifetime.total_sessions = Math.max(
         ledger.lifetime.total_sessions ?? 0,

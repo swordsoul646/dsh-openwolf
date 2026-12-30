@@ -554,7 +554,7 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
   }
 
   // In-app dashboard panel data: same-origin JSON on DSH's own web listener.
-  // The standalone CLI dashboard keeps its own port/token server.
+  // Routes require the DSH owner session; there is no extra port or token.
   ctx.inject(['webServer'], (inner: any) => {
     registerDashboardRoutes(inner, {
       workspaces: sidebarWorkspaces,

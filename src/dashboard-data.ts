@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import {
   WolfBrain, estimateTokens, type Ledger,
   DEFAULT_RESCAN_INTERVAL_HOURS, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS,
+  LEDGER_SESSION_CAP,
 } from './brain.ts'
 import { scanCodebase, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from './scanner.ts'
 import { currentGitHead, anatomyStaleReason, extractSection, parseFrontmatter } from './digest.ts'
@@ -44,6 +45,42 @@ function savedSourceTotals(ledger: Ledger): Record<string, number> {
     }
   }
   return totals
+}
+
+/** Sum per-session fields over the retained ledger window. */
+function sessionWindowTotals(ledger: Ledger) {
+  const sum = (field: 'injected_tokens' | 'saved_tokens' | 'measured_tokens' | 'estimated_tokens'): number =>
+    ledger.sessions.reduce((total, session) => total + (session[field] ?? 0), 0)
+  const injectedTokens = sum('injected_tokens')
+  const measuredTokens = sum('measured_tokens')
+  return {
+    injectedTokens,
+    savedTokens: sum('saved_tokens'),
+    measuredTokens,
+    estimatedTokens: sum('estimated_tokens'),
+    overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
+  }
+}
+
+/**
+ * Lifetime totals (sessions, injected, saved) plus the retained-session window
+ * used for measured/estimated tokens and the overhead ratio. Lifetime fields
+ * fall back to the retained rows for ledgers written before they existed.
+ */
+function ledgerTotals(ledger: Ledger) {
+  const window = sessionWindowTotals(ledger)
+  return {
+    totalSessions: ledger.lifetime.total_sessions,
+    injectedTokens: ledger.lifetime.injected_tokens ?? window.injectedTokens,
+    savedTokens: ledger.lifetime.saved_tokens ?? window.savedTokens,
+    injectedBySource: sourceTotals(ledger),
+    savedBySource: savedSourceTotals(ledger),
+    window: {
+      retainedSessions: ledger.sessions.length,
+      sessionCap: LEDGER_SESSION_CAP,
+      ...window,
+    },
+  }
 }
 
 /** Summarize the STATUS.md handoff for the context-health endpoint. */
@@ -89,19 +126,17 @@ async function summarizeSessionState(brain: WolfBrain): Promise<{ stateFiles: nu
 /** Token report data for the DSH panel route. */
 export async function dashboardReportData(brain: WolfBrain) {
   const ledger = await brain.readLedger()
-  const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
-  const savedTokens = ledger.lifetime.saved_tokens
-    ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
-  const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
+  const totals = ledgerTotals(ledger)
   return {
-    totalSessions: ledger.lifetime.total_sessions,
-    measuredTokens,
-    estimatedTokens: ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0),
-    injectedTokens,
-    injectedBySource: sourceTotals(ledger),
-    savedTokens,
-    savedBySource: savedSourceTotals(ledger),
-    overheadRatio: measuredTokens > 0 ? injectedTokens / measuredTokens : null,
+    totalSessions: totals.totalSessions,
+    measuredTokens: totals.window.measuredTokens,
+    estimatedTokens: totals.window.estimatedTokens,
+    injectedTokens: totals.injectedTokens,
+    injectedBySource: totals.injectedBySource,
+    savedTokens: totals.savedTokens,
+    savedBySource: totals.savedBySource,
+    overheadRatio: totals.window.overheadRatio,
+    window: totals.window,
     sessions: ledger.sessions.slice(-10),
   }
 }
@@ -120,14 +155,9 @@ export async function dashboardContextHealthData(
     summarizeSessionState(brain),
   ])
   const staleReason = await anatomyStaleReason(brain, rescanIntervalHours)
-  const measuredTokens = ledger.sessions.reduce((s, x) => s + (x.measured_tokens ?? 0), 0)
-  const estimatedTokens = ledger.sessions.reduce((s, x) => s + (x.estimated_tokens ?? 0), 0)
-  const injectedTokens = ledger.sessions.reduce((s, x) => s + (x.injected_tokens ?? 0), 0)
-  const savedTokens = ledger.lifetime.saved_tokens
-    ?? ledger.sessions.reduce((s, x) => s + (x.saved_tokens ?? 0), 0)
-  const bySource = sourceTotals(ledger)
-  const savedBySource = savedSourceTotals(ledger)
-  const overheadRatio = measuredTokens > 0 ? injectedTokens / measuredTokens : null
+  const totals = ledgerTotals(ledger)
+  const { measuredTokens, estimatedTokens, overheadRatio } = totals.window
+  const { injectedTokens, savedTokens, injectedBySource: bySource, savedBySource } = totals
   const statusBudget =
     config.openwolf.context.state_budgets?.['STATUS.md'] ??
     DEFAULT_SESSION_DIGEST_BUDGET_TOKENS
@@ -173,7 +203,10 @@ export async function dashboardContextHealthData(
       statusPresent: handoff.present,
       nextPhaseFilled: handoff.nextPhaseFilled,
     },
-    injection: { injectedTokens, savedTokens, measuredTokens, estimatedTokens, overheadRatio, bySource, savedBySource },
+    injection: {
+      injectedTokens, savedTokens, measuredTokens, estimatedTokens, overheadRatio,
+      bySource, savedBySource, window: totals.window,
+    },
     sessions: {
       total: ledger.lifetime.total_sessions,
       tracked: ledger.sessions.length,
