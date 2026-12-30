@@ -35,6 +35,15 @@ export interface DashboardRouteHost {
   brainFor(workspaceId: string): Promise<WolfBrain | null>
   /** The workspace that owns one session, or null when it has none. */
   sessionWorkspace(sessionId: string): Promise<DashboardWorkspace | null>
+  /** Rescan one workspace's code map and persist the new scan state. */
+  refreshWorkspace(workspace: DashboardWorkspace): Promise<DashboardScanResult>
+}
+
+/** Result of a dashboard-triggered rescan. */
+export interface DashboardScanResult {
+  totalFiles: number
+  totalLines: number
+  truncated: boolean
 }
 
 /** Minimal Host webServer/effect surface used by the route registration. */
@@ -114,14 +123,18 @@ function isRouteResult(value: unknown): value is RouteResult {
 
 /** Register the dashboard JSON routes on the Host web server. */
 export function registerDashboardRoutes(ctx: DashboardRouteContext, host: DashboardRouteHost): void {
-  const route = (path: string, handler: (url: URL) => Promise<RouteResult>): void => {
+  const route = (
+    path: string,
+    handler: (url: URL) => Promise<RouteResult>,
+    method: 'GET' | 'POST' = 'GET',
+  ): void => {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path,
       auth: 'required',
       handler: async (req, res) => {
-        if (req.method !== 'GET') {
-          res.setHeader('allow', 'GET')
+        if (req.method !== method) {
+          res.setHeader('allow', method)
           json(res, 405, { error: 'method not allowed' })
           return
         }
@@ -133,7 +146,7 @@ export function registerDashboardRoutes(ctx: DashboardRouteContext, host: Dashbo
           json(res, 500, { error: errorText(err) })
         }
       },
-    }), `openwolf: GET ${path}`)
+    }), `openwolf: ${method} ${path}`)
   }
 
   route(`${API_BASE}/workspaces`, async (url) => {
@@ -159,4 +172,12 @@ export function registerDashboardRoutes(ctx: DashboardRouteContext, host: Dashbo
   dataRoute('anatomy', dashboardAnatomyData)
   dataRoute('activity', dashboardActivityData)
   dataRoute('bugs', dashboardBugsData)
+
+  // Manual rescan: the same full scan wolf_refresh runs, persisted to the brain.
+  route(`${API_BASE}/refresh`, async (url) => {
+    const target = await resolveWorkspace(host, url)
+    if (isRouteResult(target)) return target
+    const result = await host.refreshWorkspace(target.workspace)
+    return { status: 200, body: { ok: true, workspaceId: target.workspace.id, ...result } }
+  }, 'POST')
 }

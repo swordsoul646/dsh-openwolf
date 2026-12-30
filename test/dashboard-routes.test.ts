@@ -84,10 +84,11 @@ test('dashboard routes serve the workspace list and report data', async () => {
       workspaces: async () => workspaces,
       brainFor: async (id) => (id === 'ws-enabled' ? brain : null),
       sessionWorkspace: async (sessionId) => (sessionId === 'sess-1' ? workspaces[0] : null),
+      refreshWorkspace: async () => ({ totalFiles: 1, totalLines: 1, truncated: false }),
     }
     const app = harness(host)
     try {
-      assert.equal(app.routes.size, 6)
+      assert.equal(app.routes.size, 7)
       for (const route of app.routes.values()) {
         assert.equal(route.kind, 'exact')
         assert.equal(route.auth, 'required')
@@ -157,6 +158,20 @@ test('dashboard routes serve the workspace list and report data', async () => {
       const wrongMethod = await app.call('POST', '/openwolf/api/report?workspaceId=ws-enabled')
       assert.equal(wrongMethod.status, 405)
       assert.equal(wrongMethod.headers.allow, 'GET')
+
+      const refresh = await app.call('POST', '/openwolf/api/refresh?workspaceId=ws-enabled')
+      assert.equal(refresh.status, 200)
+      assert.equal(refresh.body.ok, true)
+      assert.equal(refresh.body.workspaceId, 'ws-enabled')
+      assert.equal(refresh.body.totalFiles, 1)
+      assert.equal(refresh.body.totalLines, 1)
+
+      const refreshWrongMethod = await app.call('GET', '/openwolf/api/refresh?workspaceId=ws-enabled')
+      assert.equal(refreshWrongMethod.status, 405)
+      assert.equal(refreshWrongMethod.headers.allow, 'POST')
+
+      const refreshDisabled = await app.call('POST', '/openwolf/api/refresh?workspaceId=ws-disabled')
+      assert.equal(refreshDisabled.status, 403)
     } finally {
       app.dispose()
       assert.equal(app.routes.size, 0, 'route disposers unregister every route')
@@ -174,6 +189,7 @@ test('dashboard routes report a missing brain and host failures as JSON errors',
     workspaces: async () => workspaces,
     brainFor: async () => null,
     sessionWorkspace: async () => null,
+    refreshWorkspace: async () => ({ totalFiles: 0, totalLines: 0, truncated: false }),
   })
   try {
     const noBrain = await app.call('GET', '/openwolf/api/report?workspaceId=ws-1')
@@ -184,6 +200,7 @@ test('dashboard routes report a missing brain and host failures as JSON errors',
       workspaces: async () => { throw new Error('registry exploded') },
       brainFor: async () => null,
       sessionWorkspace: async () => null,
+      refreshWorkspace: async () => ({ totalFiles: 0, totalLines: 0, truncated: false }),
     })
     try {
       const failed = await failing.call('GET', '/openwolf/api/workspaces')

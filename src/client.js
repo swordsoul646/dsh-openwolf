@@ -319,6 +319,9 @@ if (loader !== undefined) {
         title: 'OpenWolf',
         subtitle: '代码地图与第二大脑 · 工作区数据',
         refresh: '刷新',
+        rescan: '重新扫描',
+        rescanning: '正在扫描…',
+        rescanHint: '重新扫描工作区并更新代码地图',
         loading: '正在读取 dashboard…',
         noWorkspaces: '还没有已注册的 DSH 工作区。请先在侧栏添加工作区。',
         disabled: '未启用',
@@ -378,6 +381,9 @@ if (loader !== undefined) {
         title: 'OpenWolf',
         subtitle: 'Code map and second brain · workspace data',
         refresh: 'Refresh',
+        rescan: 'Rescan',
+        rescanning: 'Scanning…',
+        rescanHint: 'Rescan the workspace and update the code map',
         loading: 'Reading dashboard…',
         noWorkspaces: 'No DSH workspace is registered yet. Add one in the sidebar first.',
         disabled: 'disabled',
@@ -980,8 +986,12 @@ if (loader !== undefined) {
       }
 
       /** Same-origin JSON fetch for the in-app dashboard routes. */
-      async function dashboardFetchJson(path) {
-        const response = await fetch(path, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+      async function dashboardFetchJson(path, method) {
+        const response = await fetch(path, {
+          method: method ?? 'GET',
+          headers: { accept: 'application/json' },
+          credentials: 'same-origin',
+        })
         if (!response.ok) {
           let message = 'HTTP ' + response.status
           try {
@@ -1169,6 +1179,7 @@ if (loader !== undefined) {
         const [bugs, setBugs] = React.useState(null)
         const [error, setError] = React.useState('')
         const [loading, setLoading] = React.useState(true)
+        const [scanning, setScanning] = React.useState(false)
         const [updatedAt, setUpdatedAt] = React.useState('')
         const [activeTab, setActiveTab] = React.useState('tokens')
         const inflight = React.useRef(false)
@@ -1259,6 +1270,23 @@ if (loader !== undefined) {
           }
         }, [sessionId, activeTab])
 
+        // Rescan is the dashboard equivalent of wolf_refresh (dshwolf scan):
+        // it rebuilds the code map, then reloads the current tab's data.
+        async function rescan() {
+          if (workspace === null || scanning) return
+          setScanning(true)
+          setError('')
+          try {
+            const query = '?workspaceId=' + encodeURIComponent(workspace.id)
+            await dashboardFetchJson('/openwolf/api/refresh' + query, 'POST')
+            await load(false, true, activeTab)
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            setScanning(false)
+          }
+        }
+
         const activeValue = activeTab === 'tokens' ? report
           : activeTab === 'health' ? health
             : activeTab === 'anatomy' ? anatomy
@@ -1273,6 +1301,13 @@ if (loader !== undefined) {
               h('p', null, t('subtitle'))),
             h('div', { className: 'ow-dash-actions' },
               workspace !== null ? h('span', { className: 'ow-dash-workspace', title: workspace.root }, workspace.title) : null,
+              h('button', {
+                type: 'button',
+                className: 'ow-dash-btn',
+                title: t('rescanHint'),
+                onClick: () => { void rescan() },
+                disabled: workspace === null || scanning,
+              }, scanning ? t('rescanning') : t('rescan')),
               h('button', {
                 type: 'button',
                 className: 'ow-dash-btn',

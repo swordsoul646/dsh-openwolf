@@ -109,6 +109,8 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   assert.equal(typeof dashboardPanel.component, 'function')
   assert.equal(registered.some((entry) => entry.options.name === 'sidebar.panellist' || entry.options.name === 'main'), false)
   assert.ok(dictionaries['openwolf.dashboard'], 'dashboard dictionary is registered')
+  assert.ok(dictionaries['openwolf.dashboard'].zh.rescan, 'dashboard exposes the manual rescan action')
+  assert.ok(dictionaries['openwolf.dashboard'].en.rescan, 'dashboard exposes the manual rescan action')
   assert.deepEqual(
     Object.keys(dictionaries['openwolf.dashboard'].zh).sort(),
     Object.keys(dictionaries['openwolf.dashboard'].en).sort(),

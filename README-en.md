@@ -265,7 +265,9 @@ the current session's workspace and covers Tokens, Context health, Anatomy,
 Activity, and Bugs; data comes from same-origin `/openwolf/api/*` routes on
 DSH's own web server, using the DSH session instead of a separate token. The
 old standalone web dashboard (`dshwolf dashboard` / `daemon`, SSE) and cron
-scheduling have been removed.
+scheduling have been removed. The **Rescan** button in the panel header runs the
+same full rebuild as `dshwolf scan` / `wolf_refresh`, persists the new scan
+state, and reloads the current tab.
 
 ## Commands
 

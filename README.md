@@ -231,7 +231,8 @@ dshwolf harness status                                # 只读查询：哪些 pr
 工作区显示 Tokens、上下文健康、Anatomy、活动、Bugs 五个标签；数据由 DSH 自身
 Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，不需要额外端口
 或 token。原独立 Web 仪表盘（`dshwolf dashboard` / `daemon`、SSE）和 cron
-调度已移除。
+调度已移除。面板头部的「重新扫描」按钮等价于 `dshwolf scan` / `wolf_refresh`，
+会重建代码地图、写入扫描状态并重新加载当前标签的数据。
 
 ## 命令
 

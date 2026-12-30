@@ -7,6 +7,13 @@ promoted to `latest` when verified. Version history follows
 
 ## [Unreleased]
 
+### Added
+
+- **Dashboard rescan button.** The side-panel header now has a Rescan button
+  that runs the same full scan as `wolf_refresh` / `dshwolf scan` for the
+  selected workspace (POST `/openwolf/api/refresh`), then reloads the current
+  tab so a stale-map warning clears immediately.
+
 ### Removed
 
 - **Auto-rescan timer.** The `autoRescanMinutes` option and its in-process

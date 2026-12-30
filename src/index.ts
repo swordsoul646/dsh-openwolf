@@ -557,6 +557,15 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
       workspaces: sidebarWorkspaces,
       brainFor: sidebarBrainFor,
       sessionWorkspace: sidebarSessionWorkspace,
+      refreshWorkspace: async (workspace) => {
+        const map = await refresh(workspace.root)
+        ensureWatcher(workspace.root)
+        return {
+          totalFiles: map.totalFiles,
+          totalLines: map.totalLines,
+          truncated: map.truncated,
+        }
+      },
     })
   })
 
