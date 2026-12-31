@@ -287,6 +287,7 @@ They are grouped by what you are trying to do:
 | `dshwolf find <query>` / `dshwolf find --file <path>` | Search the index by path/symbol/summary (PageRank weighted), or show one file's summary and symbol signatures | Find files or symbols |
 | `dshwolf map [--focus=<terms>] [--budget=N]` | Focused, token-budgeted project overview | Locate important files in a large repo |
 | `dshwolf bench [dir]` | Local zero-model-cost index benchmark (full scan + incremental refresh) | Measure scan/refresh time |
+| `dshwolf export-openwolf [dir]` | Static write-back of settled `.dshwolf/` memory (cerebrum, buglog, STATUS) into `.wolf/`: append only missing entries, back up to `.wolf-backups/<timestamp>/`, and upsert the managed marker block in `.wolf/OPENWOLF.md` (`--dry-run`, `--no-backup`, `--status=…`) | When OpenWolf-based agents should see memory learned in DSH |
 
 Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 @frankrwu/dsh-openwolf`, or **Plugins → Add plugin** in the DSH GUI.

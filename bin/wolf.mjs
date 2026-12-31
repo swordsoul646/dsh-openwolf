@@ -9,8 +9,9 @@ import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVA
 import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
 import { findEntries, buildFocusedMap } from '../lib/query.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
-import { backupBrain, listBackups, restoreBrain } from '../lib/backup.js'
+import { listBackups, restoreBrain } from '../lib/backup.js'
 import { importOpenWolf } from '../lib/import-openwolf.js'
+import { exportOpenWolf } from '../lib/export-openwolf.js'
 import { stat, realpath } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -98,7 +99,7 @@ async function requireExistingDir(dir, io) {
 
 /** Commands whose top-level `[dir]` argument must already exist. */
 const EXISTING_DIR_COMMANDS = new Set([
-  'scan', 'import-openwolf', 'status', 'report', 'bench', 'backups',
+  'scan', 'import-openwolf', 'export-openwolf', 'status', 'report', 'bench', 'backups',
 ])
 
 /** Read `--name=value` or `--name value` (OpenWolf-style). */
@@ -126,6 +127,8 @@ const USAGE = `usage: dshwolf <command> [args]
     dshwolf map [--focus=<terms>] [--budget=N]  focused project overview
     dshwolf import-openwolf [dir] merge an existing OpenWolf .wolf/ brain into .dshwolf/
                                   (--from=<dir>, --dry-run, --no-backup, --status=auto|keep|overwrite|skip)
+    dshwolf export-openwolf [dir] write cerebrum/buglog/STATUS back to .wolf/
+                                  (--dry-run, --no-backup, --status=auto|keep|overwrite)
 
   Memory & bugs
     dshwolf bug search <term>     search the buglog
@@ -208,6 +211,27 @@ const HELP_IMPORT = `usage: dshwolf import-openwolf [dir]
     --dry-run       preview the merge without writing anything
     --no-backup     skip the timestamped .dshwolf backup before merging
     --status=<mode> auto (default) | keep | overwrite | skip`
+
+const HELP_EXPORT = `usage: dshwolf export-openwolf [dir] [--dry-run] [--no-backup] [--status=auto|keep|overwrite]
+
+  Write settled memory from .dshwolf/ back into an OpenWolf brain (.wolf/):
+  pure static file I/O, no model involved.
+
+    cerebrum.md  — sections merged, duplicate entries skipped (created when absent)
+    buglog.json  — records deduped by error_message + file (created when absent)
+    STATUS.md    — auto (default): written when .wolf is absent/empty or the
+                   .dshwolf copy is newer; keep/overwrite override
+
+  Only these three files are written; .wolf/memory.md, anatomy*, config and
+  runtime data are untouched. When .wolf/ exists it is backed up to
+  .wolf-backups/<timestamp>/ before the first change. If .wolf/OPENWOLF.md
+  exists, a managed block (<!-- dsh-openwolf:start --> ... <!-- dsh-openwolf:end -->)
+  pointing at .dshwolf/ is inserted or refreshed.
+
+  Options:
+    --dry-run        preview the merge without writing anything
+    --no-backup      skip the .wolf-backups backup before writing
+    --status=<mode>  auto (default) | keep | overwrite`
 
 /** Rescan one workspace and persist its state, manifest, anatomy and index. */
 async function scanWorkspace(dir) {
@@ -382,6 +406,52 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         missing: '  STATUS.md    missing in source brain',
       }[st.action]
       lines.push(statusLine ?? `  STATUS.md    ${st.action}`)
+      if (report.backup !== null) lines.push(`  backup:      ${report.backup}`)
+      if (report.dryRun) lines.push('  (dry-run — no changes written)')
+      io.out(lines.join('\n'))
+      return 0
+    }
+    case 'export-openwolf': {
+      if (rest.includes('--help') || rest.includes('-h')) {
+        io.out(HELP_EXPORT)
+        return 0
+      }
+      const statusFlag = flagValue(rest, 'status', 'auto')
+      if (!['auto', 'keep', 'overwrite'].includes(statusFlag)) {
+        io.err(`invalid --status=${statusFlag} (expected auto | keep | overwrite)`)
+        return 2
+      }
+      const report = await exportOpenWolf(dir, {
+        dryRun: rest.includes('--dry-run'),
+        backup: !rest.includes('--no-backup'),
+        status: statusFlag,
+      })
+      if (!report.found) {
+        io.err(`no dsh-openwolf brain found at ${report.source}`)
+        return 1
+      }
+      const lines = [`export-openwolf: ${report.target}`]
+      lines.push(
+        report.cerebrum.created
+          ? `  cerebrum.md  created (${report.cerebrum.entries} entries across ${report.cerebrum.sections} sections)`
+          : report.cerebrum.entries > 0
+            ? `  cerebrum.md  +${report.cerebrum.entries} entr${report.cerebrum.entries === 1 ? 'y' : 'ies'}`
+            : '  cerebrum.md  up to date',
+      )
+      lines.push(
+        report.bugs.added > 0
+          ? `  buglog.json  +${report.bugs.added} bug${report.bugs.added === 1 ? '' : 's'}${report.bugs.skipped > 0 ? ` (${report.bugs.skipped} duplicate${report.bugs.skipped === 1 ? '' : 's'} skipped)` : ''}`
+          : `  buglog.json  up to date${report.bugs.skipped > 0 ? ` (${report.bugs.skipped} duplicate${report.bugs.skipped === 1 ? '' : 's'} skipped)` : ''}`,
+      )
+      const st = report.status
+      const statusLine = {
+        created: '  STATUS.md    created from .dshwolf',
+        overwritten: `  STATUS.md    overwritten (${st.note ?? 'newer'})`,
+        kept: `  STATUS.md    kept (${st.note ?? 'target has content'})`,
+        missing: '  STATUS.md    missing in .dshwolf',
+      }[st.action]
+      lines.push(statusLine ?? `  STATUS.md    ${st.action}`)
+      lines.push(`  marker       ${report.marker}${report.marker === 'absent' ? ' (.wolf/OPENWOLF.md not present)' : ''}`)
       if (report.backup !== null) lines.push(`  backup:      ${report.backup}`)
       if (report.dryRun) lines.push('  (dry-run — no changes written)')
       io.out(lines.join('\n'))

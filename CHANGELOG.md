@@ -13,6 +13,13 @@ promoted to `latest` when verified. Version history follows
   that runs the same full scan as `wolf_refresh` / `dshwolf scan` for the
   selected workspace (POST `/openwolf/api/refresh`), then reloads the current
   tab so a stale-map warning clears immediately.
+- **Static OpenWolf write-back (`dshwolf export-openwolf`).** Writes settled
+  `.dshwolf/` memory (`cerebrum.md`, `buglog.json`, `STATUS.md`) into `.wolf/`
+  without a model: append-only merge, create when `.wolf/` is absent, back up
+  an existing `.wolf/` to `.wolf-backups/<timestamp>/`, and upsert a marker
+  block in `.wolf/OPENWOLF.md`. `STATUS.md` follows
+  `--status=auto|keep|overwrite` (auto picks the newer file). `memory.md`,
+  anatomy, config and runtime data are never exported.
 
 ### Changed
 

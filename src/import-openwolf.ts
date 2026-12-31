@@ -57,20 +57,20 @@ export interface ImportReport {
   changed: string[]
 }
 
-interface Section {
+export interface Section {
   heading: string
   lines: string[]
 }
 
 /** A markdown file split into its preamble and `## Heading` sections. */
-interface SectionedMarkdown {
+export interface SectionedMarkdown {
   /** Everything before the first `## ` heading (title, intro, …). */
   preamble: string
   sections: Section[]
 }
 
 /** Split a markdown file into its preamble and `## Heading` sections (order preserved). */
-function splitSections(text: string): SectionedMarkdown {
+export function splitSections(text: string): SectionedMarkdown {
   const preamble: string[] = []
   const sections: Section[] = []
   let current: Section | undefined
@@ -89,7 +89,7 @@ function splitSections(text: string): SectionedMarkdown {
 }
 
 /** Normalize one entry line for dedupe: trim, strip bullets and `[date]` tags. */
-function normalizeEntry(line: string): string {
+export function normalizeEntry(line: string): string {
   return line
     .trim()
     .replace(/^[-*]\s+/, '')
@@ -338,7 +338,7 @@ export async function importOpenWolf(root: string, options: ImportOpenWolfOption
 }
 
 /** Render sections back to markdown, preserving the preamble and blank lines. */
-function renderSections(preamble: string, sections: Section[]): string {
+export function renderSections(preamble: string, sections: Section[]): string {
   const blocks: string[] = []
   for (const s of sections) {
     // Join lines, then strip leading/trailing blank lines so a section whose
@@ -355,6 +355,6 @@ function renderSections(preamble: string, sections: Section[]): string {
 }
 
 /** Content-identity key for one bug record. */
-function bugKey(errorMessage: string, file: string | undefined): string {
+export function bugKey(errorMessage: string, file: string | undefined): string {
   return `${errorMessage.trim().toLowerCase()}|${(file ?? '').trim().toLowerCase()}`
 }

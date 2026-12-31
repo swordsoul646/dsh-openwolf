@@ -9,14 +9,24 @@
 import { mkdir, readdir, cp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** Back up a brain to `<dir>/.dshwolf-backups/<timestamp>/`. */
-export async function backupBrain(dir: string, brainDir = '.dshwolf'): Promise<string> {
+/** Copy one brain directory into its timestamped backup root. */
+async function backupTo(dir: string, brainDir: string, backupsDir: string): Promise<string> {
   const src = join(dir, brainDir)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const dest = join(dir, `.dshwolf-backups/${stamp}`)
+  const dest = join(dir, backupsDir, stamp)
   await mkdir(dest, { recursive: true })
   await cp(src, dest, { recursive: true })
   return dest
+}
+
+/** Back up a brain to `<dir>/.dshwolf-backups/<timestamp>/`. */
+export async function backupBrain(dir: string, brainDir = '.dshwolf'): Promise<string> {
+  return backupTo(dir, brainDir, '.dshwolf-backups')
+}
+
+/** Back up the OpenWolf brain to `<dir>/.wolf-backups/<timestamp>/`. */
+export async function backupWolf(dir: string): Promise<string> {
+  return backupTo(dir, '.wolf', '.wolf-backups')
 }
 
 /** List timestamped backups (newest first). */

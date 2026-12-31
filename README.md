@@ -250,6 +250,7 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 | `dshwolf map [--focus=<terms>] [--budget=N]` | 预算内的聚焦项目总览 | 大仓库快速定位重要文件 |
 | `dshwolf bench [dir]` | 本地零模型成本索引基准（全量扫描 + 增量刷新） | 测量扫描/刷新耗时 |
 | `dshwolf import-openwolf [dir]` | 把已有 openwolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 openwolf 大脑的项目迁移到 dsh-openwolf |
+| `dshwolf export-openwolf [dir]` | 把 `.dshwolf/` 里沉淀的记忆（cerebrum/buglog/STATUS）静态回写到 `.wolf/`：已存在则只追加缺失条目，写前备份到 `.wolf-backups/<时间戳>/`，并在 `.wolf/OPENWOLF.md` 补受管标记块（`--dry-run`/`--no-backup`/`--status=…`） | 要把 DSH 学到的记忆交给 OpenWolf / Claude Code 等 agent 时 |
 
 接线请用 DSH 自己的入口：`dsh plugin --profile <name> add @frankrwu/dsh-openwolf`，
 或在 DSH GUI 里 **Plugins → Add plugin**。
