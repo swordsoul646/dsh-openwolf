@@ -11,6 +11,9 @@
 > top 3 Do-Not-Repeat rules, protocol, `always: true` files) injected on
 > `agent/created` (legacy `agent/session-start` kept), with no staleness banner.
 > `AGENTS.md` injection was removed in 0.11.0.
+> Rows marked ✅ record what was ported at the time; features later removed
+> from this project are noted inline (dashboard/daemon/cron in 0.17.0,
+> `dshwolf init` in 0.17.0, auto-rescan timer in 0.18.0).
 
 Goal: **feature-complete replication of [OpenWolf v2.0.1](https://www.npmjs.com/package/openwolf) on DeepSeek Harness**, implemented natively as DSH plugins (MIT, independent implementation — the reference source is AGPL-3.0 and is used **only to understand the feature set and mechanisms, never copied**).
 
@@ -125,14 +128,14 @@ Dashboard binds 127.0.0.1 + timing-safe token; arg arrays only (no shell interpo
 
 ### P3 — Platform (v0.5+) — ✅ FULLY SHIPPED (0.5.0-rc.2)
 - ✅ Skills (G1/G2): `wolf-security-audit` (4-layer audit → severity report → buglog) and `wolf-reframe` (13-framework KB + anti-generic mandate) registered into `ctx.skills`
-- ✅ CLI (H3): `dshwolf` binary (alias `wolf`) — init/scan/`scan --check`/status/report, standalone (reuses the library); `--check` persists a file manifest and exits 1 on drift
-- ✅ Dashboard (H1): zero-dep local dashboard server (127.0.0.1 + timing-safe token auth, deep-linkable panels) — tokens (ledger), context health (scan/git HEAD/staleness/digest budget), anatomy browser, STATUS.md handoff, buglog; `dshwolf dashboard` + `dshwolf daemon start|stop`
-- ✅ Auto-rescan (H2-lite): `autoRescanMinutes` refreshes cached roots on an unref'd timer
+- ✅ CLI (H3): `dshwolf` binary (alias `wolf`) — init/scan/`scan --check`/status/report, standalone (reuses the library); `--check` persists a file manifest and exits 1 on drift (`dshwolf init` removed in 0.17.0; the rest stays)
+- ✅ Dashboard (H1): zero-dep local dashboard server (127.0.0.1 + timing-safe token auth, deep-linkable panels) — tokens (ledger), context health (scan/git HEAD/staleness/digest budget), anatomy browser, STATUS.md handoff, buglog; `dshwolf dashboard` + `dshwolf daemon start|stop` (**removed in 0.17.0**; the DSH right-side panel replaces it)
+- ✅ Auto-rescan (H2-lite): `autoRescanMinutes` refreshes cached roots on an unref'd timer (**removed in 0.18.0**; the file watcher and the panel Rescan button replace it)
 
 **→ The full OpenWolf v2.0.1 feature set (A1-A7, B1-B8, C1-C3, E-H) is now replicated as a native DSH plugin, including the completion pass: P0 0.2.0-rc.1 · P1 0.3.0-rc.2 · P2 0.4.0-rc.1 · P3 0.5.0-rc.2 · P4 (completion) 0.6.0-rc.1 (latest).**
 
 ### P4 — Completion pass (v0.6) ✅ SHIPPED (0.6.0-rc.3)
-- ✅ Cron system (H2): zero-dep 5-field parser/matcher (+ `@` shorthands, month/weekday names), minute-anchored timer + in-flight guard, durable tasks (`.dshwolf/cron-tasks.json`), CLI `cron add/list/run/remove`, `wolf_schedule` tool (model registers zero-token tasks), daemon `serve`
+- ✅ Cron system (H2): zero-dep 5-field parser/matcher (+ `@` shorthands, month/weekday names), minute-anchored timer + in-flight guard, durable tasks (`.dshwolf/cron-tasks.json`), CLI `cron add/list/run/remove`, `wolf_schedule` tool (model registers zero-token tasks), daemon `serve` (**removed in 0.17.0**)
 - ✅ Backups + restore: `backups`/`restore [tag]` (registry and `register`/`unregister`/`update` removed; DSH manages workspaces)
 - ✅ **B1 durable anatomy index**: `.dshwolf/anatomy-index.json` per-file entries; incremental refresh re-analyzes only drifted files (cold-start + dashboard no longer full-scan)
 - ✅ **F security regression suite**: traversal matrix, dashboard auth (both transports), secret denylist full-pipeline, no-shell-interpolation source audit — caught 2 real denylist bugs

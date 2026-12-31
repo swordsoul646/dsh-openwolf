@@ -432,7 +432,7 @@ workspace resolves (for example command-line or headless sessions). Several
 workspaces can share one main directory, so the id is the workspace's identity.
 
 In an out-of-scope workspace: `wolf_*` tools return an error, and the session
-digest, read/write interception, watchers and auto-rescan are skipped without
+digest, read/write interception and watchers are skipped without
 creating a `.dshwolf/` directory. `enabled: false` turns the plugin off globally.
 
 **The workspace switch is the trust boundary.** An enabled workspace runs the
