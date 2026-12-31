@@ -64,8 +64,9 @@ English | [中文](README.md)
 > share one DSH profile: both insert the row id `openwolf`, register the same
 > `wolf_*` tools, ship a `dshwolf` CLI, and use the same `.dshwolf/` brain.
 > Before switching, uninstall the other one through DSH (Plugins page or
-> `dsh plugin --profile <name> remove <package>`). `dshwolf harness status`
-> flags the conflict and stale duplicate `insert` rows.
+> `dsh plugin --profile <name> remove <package>`). Stale duplicate `insert`
+> rows left by older installs are detected, backed up, and cleaned automatically
+> when a settings save is rejected.
 
 ---
 
@@ -152,7 +153,6 @@ package into a profile through DSH's own plugin management:
 ```bash
 dsh plugin --profile web add @frankrwu/dsh-openwolf   # DSH's entry point; Plugins → Add plugin works in the GUI too
 dsh web                                               # restart the harness (or restart the GUI)
-dshwolf harness status                                # read-only: which profiles have it wired
 ```
 
 > **Why this step exists.** The CLI and the harness plugin are two frontends
@@ -239,7 +239,6 @@ as tools inside a session):
 | Rebuild the whole index from disk now | `dshwolf scan` | `wolf_refresh` |
 | Verify the index still matches the filesystem (CI-friendly) | `dshwolf scan --check` | `wolf_scan` |
 | Write/read the session handoff doc | `dshwolf status` | `wolf_status` |
-| Update every registered project (with backup first) | `dshwolf update` | — |
 | Roll back `.dshwolf/` from a timestamped backup | `dshwolf restore` | — |
 > **Tip**: you rarely need any of this — the plugin's job is to make the
 > brain self-maintaining. Run `dshwolf scan` only when you changed many files
@@ -289,13 +288,6 @@ They are grouped by what you are trying to do:
 | `dshwolf map [--focus=<terms>] [--budget=N]` | Focused, token-budgeted project overview | Locate important files in a large repo |
 | `dshwolf bench [dir]` | Local zero-model-cost index benchmark (full scan + incremental refresh) | Measure scan/refresh time |
 
-**Harness status** (read-only)
-
-| Command | What it does | When to use it |
-|---|---|---|
-| `dshwolf harness status` | List DSH profiles with wiring, stale duplicate `insert` rows, and upstream `dsh-openwolf` conflicts | "Which of my profiles already have the plugin? Why won't settings save?" |
-| `dshwolf harness clean [--write]` | Preview (or, with `--write`, back up and remove) stale duplicate `openwolf` insert rows left for this package | Clean up old config when settings say "Save was rejected" |
-
 Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 @frankrwu/dsh-openwolf`, or **Plugins → Add plugin** in the DSH GUI.
 
@@ -308,9 +300,6 @@ Wire the plugin through DSH itself: `dsh plugin --profile <name> add
 | `dshwolf memory archive [--days=N] [--keep=N] [dir]` | Move older memory rows into `.dshwolf/archive/`, keeping the latest M rows (default 20) and a restore pointer | When the memory log grows long |
 | `dshwolf memory add <section> <entry> [dir]` | Append a cerebrum entry manually (for `memoryWriteMode: manual`) | When you want to decide what is remembered |
 | `dshwolf memory bug <error> <fix> [--file=<path>] [dir]` | Append a bug-fix record manually | Same |
-| `dshwolf register [dir]` | Add the workspace to the global project registry | Enables `dshwolf update` across all your projects |
-| `dshwolf unregister [dir]` | Remove it from the registry | Cleanup |
-| `dshwolf update` | Backup + rescan every registered workspace | Refresh all indexed projects at once |
 
 **Backups**
 
@@ -323,9 +312,6 @@ Every command also exists as a session tool (`wolf_map`, `wolf_file`,
 `wolf_refresh`, `wolf_scan`, `wolf_init`, `wolf_status`, `wolf_learn`,
 `wolf_bug`, `wolf_report`) — the model can do all of this itself, so the CLI
 is only for humans and scripts.
-
-The global project registry lives at `$DSH_HOME/data/dsh-openwolf/registry.json`;
-the old `~/.dsh-wolf-registry.json` is migrated on first use.
 
 **Running the CLI from DSH**: with the plugin installed in the profile, type
 `/wolf-cli <args>` in the chat composer. The argument string is passed to
@@ -361,8 +347,8 @@ still works per directory only):
 
 Global flags: `dshwolf --help` (grouped usage) and `dshwolf --version` work
 anywhere; a bare `dshwolf` also prints the help. Subcommand groups have their
-own help too — `dshwolf memory --help`, `dshwolf bug --help`,
-`dshwolf harness --help` (or just the group name).
+own help too — `dshwolf memory --help`, `dshwolf bug --help`
+(or just the group name).
 `wolf` also works as an alias.
 
 ## Config
@@ -503,8 +489,7 @@ own defaults.
 one profile can install only one. Both are bundles that insert row id `openwolf`,
 register the same tools (`wolf_map`, `wolf_file`, …), and ship the `dshwolf`
 command. DSH's plugin market has no conflict declaration field, so this package
-refuses to load when its tool names are already registered by another plugin,
-and `dshwolf harness status` flags a profile that has both.
+refuses to load when its tool names are already registered by another plugin.
 
 If saving settings keeps saying "Save was rejected — check the values and try
 again", the values are usually fine. The profile's `cordis.patch.yml` may still
@@ -518,17 +503,14 @@ contain a duplicate insert left by an older install:
 
 This package is a bundle and already inserts the `openwolf` row from its own
 `cordis.patch.yml`. Inserting the same row id in the profile composes two
-`openwolf` rows, so DSH's post-write check rejects every settings save. Run:
-
-```bash
-dshwolf harness status          # read-only: stale inserts and upstream conflicts
-dshwolf harness clean           # preview the rows that would be removed
-dshwolf harness clean --write   # back up cordis.patch.yml, then remove them
-```
-
-`harness clean` removes only this package's duplicate `insert` rows. It keeps
-the `- id: openwolf` config override and never uninstalls upstream
-`dsh-openwolf`; resolve a mutual-exclusion conflict by removing one through DSH.
+`openwolf` rows, so DSH's post-write check rejects every settings save.
+Now the plugin handles this automatically: when the settings page reports a
+rejected save, the Host checks the running profile's patch, and when it carries
+a stale duplicate `insert` row for this package it backs up `cordis.patch.yml`,
+removes only those rows, and lets the page retry the save (if it still fails,
+the page asks you to click Save again). It never touches the `- id: openwolf`
+config override and never uninstalls upstream `dsh-openwolf`; resolve a
+mutual-exclusion conflict by removing one through DSH.
 
 ## Limitations
 

@@ -18,7 +18,7 @@
 | `engines.dsh` | `>=0.1.0-rc.6 <0.3.0` | `^0.4.0-alpha.2` |
 | 会话摘要触发事件 | `agent/session-start` | `agent/created`，保留 `agent/session-start` 兼容路径 |
 | 配置界面 | profile 的 `cordis.patch.yml` 与 `.dshwolf/config.json` | 以上 + DSH 插件设置页（配置字段 `.volatile()`，保存即生效） |
-| 同时安装 | 若干旧版 profile 仍带重复 `insert` 行 | 与上游互斥：同 row id `openwolf`、同 9 个 `wolf_*` 工具、同 CLI；插件启动检测同名工具并拒绝加载。`dshwolf harness status` 报冲突与重复 insert，`harness clean --write` 清理本包旧 insert |
+| 同时安装 | 若干旧版 profile 仍带重复 `insert` 行 | 与上游互斥：同 row id `openwolf`、同 9 个 `wolf_*` 工具、同 CLI；插件启动检测同名工具并拒绝加载。设置页保存被拒时自动检测并清理本包旧 `insert` 行（备份后） |
 
 已接旧包名的 profile 需要执行
 `dsh plugin --profile <name> add @frankrwu/dsh-openwolf` 才能换到本工程。
@@ -56,8 +56,9 @@
 
 - 上游：`dshwolf init --agent <profile|all>` 与 `dshwolf harness add <profile>`
   会改写 profile（`dependencies` + bundle 行）并运行安装。
-- 本工程：`dshwolf harness add` 与 `dshwolf init` 已移除；`dshwolf harness
-  status` 保持只读。接线由 DSH 自己的插件管理完成。
+- 本工程：`dshwolf harness add`、`dshwolf init` 与 `dshwolf harness` 指令族
+  均已移除；接线由 DSH 自己的插件管理完成，旧版残留的重复 `insert` 行在
+  设置页保存被拒时由插件自动检测、备份并清理。
 - 本工程还移除了独立仪表盘与定时任务（`dshwolf dashboard` / `serve` /
   `daemon`、`dshwolf cron`、`wolf_schedule` 工具、`config.json` 的 `dashboard`
   块）；仪表盘数据改由 DSH 右侧面板通过 DSH 自身 Web 服务上的同源

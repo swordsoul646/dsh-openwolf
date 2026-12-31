@@ -26,7 +26,7 @@
 import { readFile, writeFile, rename, stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import { WolfBrain } from './brain.ts'
-import { backupBrain } from './registry.ts'
+import { backupBrain } from './backup.ts'
 import type { Buglog, BugRecord } from './brain.ts'
 
 /** STATUS.md import policy. */

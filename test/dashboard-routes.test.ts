@@ -213,3 +213,44 @@ test('dashboard routes report a missing brain and host failures as JSON errors',
     app.dispose()
   }
 })
+
+test('repair-settings route is registered only when the host can repair the profile', async () => {
+  let calls = 0
+  const host: DashboardRouteHost = {
+    workspaces: async () => [],
+    brainFor: async () => null,
+    sessionWorkspace: async () => null,
+    refreshWorkspace: async () => ({ totalFiles: 0, totalLines: 0, truncated: false }),
+    repairSettingsProfile: async () => {
+      calls += 1
+      return { repaired: true, removed: 1, backupPath: '/tmp/cordis.patch.yml.bak-x' }
+    },
+  }
+  const app = harness(host)
+  try {
+    assert.equal(app.routes.size, 8)
+    const route = app.routes.get('/openwolf/api/repair-settings')
+    assert.ok(route)
+    assert.equal(route.auth, 'required')
+    const repaired = await app.call('POST', '/openwolf/api/repair-settings')
+    assert.equal(repaired.status, 200)
+    assert.deepEqual(repaired.body, { repaired: true, removed: 1, backupPath: '/tmp/cordis.patch.yml.bak-x' })
+    assert.equal(calls, 1)
+    const wrongMethod = await app.call('GET', '/openwolf/api/repair-settings')
+    assert.equal(wrongMethod.status, 405)
+  } finally {
+    app.dispose()
+  }
+
+  const plain = harness({
+    workspaces: async () => [],
+    brainFor: async () => null,
+    sessionWorkspace: async () => null,
+    refreshWorkspace: async () => ({ totalFiles: 0, totalLines: 0, truncated: false }),
+  })
+  try {
+    assert.equal(plain.routes.has('/openwolf/api/repair-settings'), false)
+  } finally {
+    plain.dispose()
+  }
+})

@@ -57,7 +57,7 @@
 > 不能装进同一个 DSH profile：两者都插入同 id 的 `openwolf` 行、注册同一组
 > `wolf_*` 工具、提供同名 `dshwolf` CLI，并共用 `.dshwolf/`。切换前先在 DSH
 > （Plugins 页或 `dsh plugin --profile <name> remove <包名>`）卸载另一个。
-> `dshwolf harness status` 会标出互斥冲突和旧的重复 `insert` 行。
+> 旧版安装残留的重复 `insert` 行会在保存设置被拒时由插件自动检测、备份并清理。
 
 ---
 
@@ -130,7 +130,6 @@ CLI），用 DSH 自己的插件管理把包装进某个 profile：
 ```bash
 dsh plugin --profile web add @frankrwu/dsh-openwolf   # DSH 官方入口；GUI 里用 Plugins → Add plugin 也行
 dsh web                                               # 重启 harness（或重启 GUI）
-dshwolf harness status                                # 只读查询：哪些 profile 已接线
 ```
 
 > **为什么需要这一步。** CLI 和 harness 插件是同一个 `.dshwolf/` 大脑的两个
@@ -209,7 +208,6 @@ dshwolf harness status                                # 只读查询：哪些 pr
 | 立刻从磁盘重建整个索引 | `dshwolf scan` | `wolf_refresh` |
 | 校验索引与文件系统一致（CI 友好） | `dshwolf scan --check` | `wolf_scan` |
 | 读写会话交接文档 | `dshwolf status` | `wolf_status` |
-| 更新所有已注册项目（先备份） | `dshwolf update` | — |
 | 从时间戳备份回滚 `.dshwolf/` | `dshwolf restore` | — |
 > **提示**：这些基本都不需要——插件的职责就是让大脑自我维护。只有当你
 > 在 harness 之外改了大量文件（例如一次大 `git pull`）想立刻重建地图时，
@@ -253,13 +251,6 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 | `dshwolf bench [dir]` | 本地零模型成本索引基准（全量扫描 + 增量刷新） | 测量扫描/刷新耗时 |
 | `dshwolf import-openwolf [dir]` | 把已有 openwolf `.wolf/` 大脑合并进 `.dshwolf/`（cerebrum/memory/buglog/STATUS，内容级去重，`--dry-run`/`--from=<dir>`/`--status=…`） | 从 Claude Code 等带 openwolf 大脑的项目迁移到 dsh-openwolf |
 
-**harness 状态**（只读）
-
-| 命令 | 作用 | 什么时候用 |
-|---|---|---|
-| `dshwolf harness status` | 列出 DSH profiles，标出接线状态、旧的重复 `insert` 行、与上游 `dsh-openwolf` 的互斥冲突 | "我哪些 profile 已经装了插件？设置为什么保存不了？" |
-| `dshwolf harness clean [--write]` | 预览（加 `--write` 则先备份再删除）本包遗留的重复 `openwolf` insert 行 | 设置页报「保存被拒绝」时清理旧配置 |
-
 接线请用 DSH 自己的入口：`dsh plugin --profile <name> add @frankrwu/dsh-openwolf`，
 或在 DSH GUI 里 **Plugins → Add plugin**。
 
@@ -272,9 +263,6 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 | `dshwolf memory archive [--days=N] [--keep=N] [dir]` | 把超过 N 天的 memory 行移入 `.dshwolf/archive/`，保留最新 M 行（默认 20）并留下恢复指针 | 记忆日志过长时 |
 | `dshwolf memory add <section> <entry> [dir]` | 手动追加一条 cerebrum 记忆（`memoryWriteMode: manual` 时用） | 想自己决定记什么 |
 | `dshwolf memory bug <error> <fix> [--file=<path>] [dir]` | 手动追加一条 bug 修复记录 | 同上 |
-| `dshwolf register [dir]` | 把工作区加进全局项目注册表 | 让 `dshwolf update` 覆盖你所有项目 |
-| `dshwolf unregister [dir]` | 从注册表移除 | 清理 |
-| `dshwolf update` | 备份 + 重扫所有已注册工作区 | 一次性刷新所有已索引项目 |
 
 **备份**
 
@@ -286,9 +274,6 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 所有命令也以工具形式出现在会话里（`wolf_map`、`wolf_file`、`wolf_refresh`、
 `wolf_scan`、`wolf_init`、`wolf_status`、`wolf_learn`、`wolf_bug`、
 `wolf_report`）——模型自己能做这一切，CLI 只是给人、脚本用的。
-
-全局项目注册表位于 `$DSH_HOME/data/dsh-openwolf/registry.json`；旧的
-`~/.dsh-wolf-registry.json` 会在首次使用时自动迁移。
 
 **在 DSH 里直接运行 CLI**：profile 装好本插件后，在对话输入框里用斜杠命令
 `/wolf-cli <args>`，参数字符串原样传给 `dshwolf`，并在当前会话的工作区里执行：
@@ -318,7 +303,7 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 
 全局选项：`dshwolf --help`（分组帮助）与 `dshwolf --version` 随处可用；裸 `dshwolf`
 也打印帮助。子命令组也有自己的帮助——`dshwolf memory --help`、
-`dshwolf bug --help`、`dshwolf harness --help`（或只敲组名）。`wolf` 也可作为
+`dshwolf bug --help`（或只敲组名）。`wolf` 也可作为
 别名使用。
 
 ## 配置
@@ -444,8 +429,7 @@ Web 服务上的同源 `/openwolf/api/*` 路由提供，复用 DSH 登录态，�
 `@frankrwu/dsh-openwolf` 与上游 `dsh-openwolf` 互斥，同一个 profile 只能装一个：
 两者都是 bundle，都插入 row id `openwolf`，都注册 `wolf_map`、`wolf_file` 等
 同名工具，也都提供 `dshwolf` 命令。DSH 插件市场没有“冲突”声明字段，所以本包在
-运行时检测到同名工具已被注册时会拒绝加载并报错；`dshwolf harness status` 也会
-标出 profile 里同时存在两者的情况。
+运行时检测到同名工具已被注册时会拒绝加载并报错。
 
 如果设置页一直提示「保存被拒绝，请检查数值后重试」，常见原因不是数值，而是
 profile 的 `cordis.patch.yml` 里残留了旧版安装留下的重复插入：
@@ -458,16 +442,11 @@ profile 的 `cordis.patch.yml` 里残留了旧版安装留下的重复插入：
 
 本包作为 bundle 已经通过自己的 `cordis.patch.yml` 插入 `openwolf` 行，再在
 profile 里插入同 id 的行会组合出两条 `openwolf`，DSH 保存设置时校验失败。
-运行：
-
-```bash
-dshwolf harness status          # 只读诊断：标出重复 insert 行与上游互斥冲突
-dshwolf harness clean           # 预览要删除的旧行
-dshwolf harness clean --write   # 备份 cordis.patch.yml 后删除
-```
-
-`harness clean` 只删除本包的重复 `insert` 行，不会动 `- id: openwolf` 的 config
-覆盖块，也不会卸载上游 `dsh-openwolf`；互斥冲突需要自己通过 DSH 卸载一个。
+现在插件会自动处理：设置页保存被拒时，宿主检查当前 profile 的补丁，确认存在
+本包的重复 `insert` 行后先备份 `cordis.patch.yml`、删除这些行，然后让页面
+重试保存（仍失败会提示再点一次保存）。只删除本包的重复 `insert` 行，不会动
+`- id: openwolf` 的 config 覆盖块，也不会卸载上游 `dsh-openwolf`；互斥冲突
+需要自己通过 DSH 卸载一个。
 
 ## 限制
 

@@ -78,8 +78,10 @@ test('client module registers the OpenWolf settings page on the Plugins page', a
   assert.equal(typeof face.mutate, 'function')
   assert.equal(typeof face.unsetField, 'function')
   assert.equal(face.hooks.openwolfSettings.getSnapshot().status, 'ready')
-  assert.match(dictionaries['openwolf.settings'].zh.rejectedHint, /dshwolf harness clean --write/)
-  assert.match(dictionaries['openwolf.settings'].en.rejectedHint, /dshwolf harness clean --write/)
+  assert.doesNotMatch(dictionaries['openwolf.settings'].zh.rejectedHint, /dshwolf harness/)
+  assert.doesNotMatch(dictionaries['openwolf.settings'].en.rejectedHint, /dshwolf harness/)
+  assert.ok(dictionaries['openwolf.settings'].zh.repaired)
+  assert.ok(dictionaries['openwolf.settings'].en.repaired)
   await face.mutate([{ op: 'set', path: ['enabled'], value: false }])
   await face.unsetField('enabled')
 

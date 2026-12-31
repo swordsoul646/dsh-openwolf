@@ -13,7 +13,6 @@ import {
   workspaceInfoForSession, workspaceInfoMatchingRoot, workspaceMemoryEnabled, workspaceMemoryPaths,
   type WorkspaceRegistryLike,
 } from '../src/workspace-memory.ts'
-import { legacyRegistryPath, listProjects, registerProject, registryPath } from '../src/registry.ts'
 
 interface TempEnv {
   restore: () => void
@@ -228,39 +227,6 @@ test('single-folder workspace keeps its folder brain and hooks state', async () 
     } finally {
       await dispose()
     }
-  } finally {
-    env.restore()
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('registry migrates the legacy ~/.dsh-wolf-registry.json into the DSH home', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'openwolf-registry-'))
-  const home = join(root, 'home')
-  const legacy = join(root, 'legacy-registry.json')
-  const a = join(root, 'a')
-  const b = join(root, 'b')
-  await mkdir(a, { recursive: true })
-  await mkdir(b, { recursive: true })
-  const env = setEnv({
-    DSH_HOME: home,
-    DSH_WOLF_LEGACY_REGISTRY: legacy,
-    DSH_WOLF_REGISTRY: undefined,
-  })
-  try {
-    await writeFile(legacy, JSON.stringify({
-      version: 1,
-      projects: [{ dir: a, name: 'a', registered_at: '2026-01-01T00:00:00.000Z' }],
-    }))
-    const projects = await listProjects()
-    assert.deepEqual(projects.map((project) => project.dir), [a])
-    assert.equal(legacyRegistryPath(), legacy)
-    const migratedPath = registryPath()
-    assert.equal(migratedPath, join(resolve(home), 'data', 'dsh-openwolf', 'registry.json'))
-    await stat(migratedPath)
-    await registerProject(b)
-    const after = await listProjects()
-    assert.deepEqual(after.map((project) => project.dir).sort(), [a, b].sort())
   } finally {
     env.restore()
     await rm(root, { recursive: true, force: true })

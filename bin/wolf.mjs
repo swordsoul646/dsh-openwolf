@@ -9,12 +9,10 @@ import { WolfBrain, DEFAULT_SESSION_DIGEST_BUDGET_TOKENS, DEFAULT_RESCAN_INTERVA
 import { scanCodebase, mergePartialMap, refreshMapFromIndex, DEFAULT_IGNORE_PATTERNS } from '../lib/scanner.js'
 import { findEntries, buildFocusedMap } from '../lib/query.js'
 import { currentGitHead, anatomyStaleReason } from '../lib/digest.js'
-import { listProjects, registerProject, unregisterProject, backupBrain, listBackups, restoreBrain } from '../lib/registry.js'
-import { resolveDshHome } from '../lib/dsh-home.js'
+import { backupBrain, listBackups, restoreBrain } from '../lib/backup.js'
 import { importOpenWolf } from '../lib/import-openwolf.js'
-import { diagnoseProfile, cleanProfile, UPSTREAM_PACKAGE } from '../lib/harness-profile.js'
-import { stat, readdir, realpath } from 'node:fs/promises'
-import { existsSync, readFileSync } from 'node:fs'
+import { stat, realpath } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -100,7 +98,7 @@ async function requireExistingDir(dir, io) {
 
 /** Commands whose top-level `[dir]` argument must already exist. */
 const EXISTING_DIR_COMMANDS = new Set([
-  'scan', 'import-openwolf', 'status', 'report', 'bench', 'register', 'backups',
+  'scan', 'import-openwolf', 'status', 'report', 'bench', 'backups',
 ])
 
 /** Read `--name=value` or `--name value` (OpenWolf-style). */
@@ -136,17 +134,9 @@ const USAGE = `usage: dshwolf <command> [args]
     dshwolf memory add <section> <entry> [dir]  record a cerebrum entry manually
     dshwolf memory bug <error> <fix> [--file=<path>] [dir]  record a bug manually
 
-  Registry & backups
-    dshwolf register [dir]        add workspace to the global registry
-    dshwolf unregister [dir]      remove workspace from the registry
-    dshwolf update                backup + rescan every registered workspace
+  Backups
     dshwolf backups [dir]         list timestamped .dshwolf backups
     dshwolf restore [dir] [tag]   restore .dshwolf from a backup (newest by default)
-
-  Harness status
-    dshwolf harness status        list DSH profiles, wiring, stale inserts, upstream conflict
-    dshwolf harness clean [profile ...] [--write]
-                                  preview (or --write) removal of stale openwolf insert rows
 
   Wire the plugin with DSH itself: dsh plugin --profile <name> add ${PACKAGE_NAME}
 
@@ -202,31 +192,6 @@ const HELP_BUG = `usage: dshwolf bug search <term>
            .dshwolf/archive/buglog-<timestamp>.json, always keeping the latest
            M records (default 50). The live buglog.json keeps a restore pointer.`
 
-const HELP_HARNESS = `usage: dshwolf harness status [profile ...] [--json]
-       dshwolf harness clean [profile ...] [--write] [--json]
-
-  dshwolf harness status           list DSH profiles, whether ${PACKAGE_NAME} is wired,
-                                   stale duplicate insert rows, and upstream conflicts
-  dshwolf harness clean            preview removal of stale duplicate openwolf insert
-                                   rows in every profile (pass profile names to limit);
-                                   --write removes them after backing up cordis.patch.yml
-
-  Why stale inserts are bad: ${PACKAGE_NAME} is a bundle whose own
-  cordis.patch.yml inserts row id "openwolf". If the profile's cordis.patch.yml
-  also inserts that row, the profile composes two "openwolf" rows and saving
-  plugin settings is rejected ("保存被拒绝，请检查数值后重试"). clean removes only
-  the profile's duplicate insert for this package; it never touches the
-  ${PACKAGE_NAME} config override or the upstream dsh-openwolf rows.
-
-  ${PACKAGE_NAME} and the upstream package ${UPSTREAM_PACKAGE} are mutually
-  exclusive: both insert row id "openwolf" and register the same wolf_* tools.
-  If status reports both, remove one through DSH (Plugins page or
-  \`dsh plugin --profile <name> remove <package>\`) before installing the other.
-
-  dshwolf does not wire or uninstall plugins. Wire the plugin through DSH itself:
-    dsh plugin --profile <name> add ${PACKAGE_NAME}
-  or use Plugins → Add plugin in the DSH GUI.`
-
 const HELP_IMPORT = `usage: dshwolf import-openwolf [dir]
 
   Merge an existing OpenWolf brain (.wolf/) into this workspace's
@@ -266,48 +231,6 @@ async function scanWorkspace(dir) {
 function flag(rest, name, fallback) {
   const hit = rest.find((a) => a.startsWith(`--${name}=`))
   return hit !== undefined ? hit.slice(name.length + 3) : fallback
-}
-
-/** The DSH profiles directory (env-overridable for tests). */
-function profilesDirOf() {
-  return process.env.DSH_WOLF_PROFILES_DIR !== undefined
-    ? resolve(process.env.DSH_WOLF_PROFILES_DIR)
-    : join(resolveDshHome(), 'profiles')
-}
-
-/** Render stale insert locations as `cordis.patch.yml:142-144` (comma-separated). */
-function describeStaleInserts(stale) {
-  return stale
-    .map((site) => `${site.wholeItem === false ? 'row ' : ''}cordis.patch.yml:${site.line}${site.endLine > site.line ? `-${site.endLine}` : ''}`)
-    .join(', ')
-}
-
-/** Lines warning that the upstream dsh-openwolf package cannot share this profile. */
-function mutualExclusionLines(diagnosis) {
-  if (!diagnosis.mutualExclusion) return []
-  const lines = [
-    `  ⚠ mutual exclusion: upstream ${UPSTREAM_PACKAGE} is also present; keep only one of ${UPSTREAM_PACKAGE} and ${PACKAGE_NAME}.`,
-    `    remove one through DSH: dsh plugin --profile <name> remove <package> (or Plugins → remove)`,
-  ]
-  if (diagnosis.upstreamRows.length > 0) {
-    lines.push(`    upstream insert row: cordis.patch.yml:${diagnosis.upstreamRows.join(', ')}`)
-  }
-  return lines
-}
-
-/** Human-readable diagnosis lines shared by `harness status` and `harness clean`. */
-function diagnosisLines(diagnosis) {
-  const lines = []
-  if (diagnosis.problem !== undefined) lines.push(`  ⚠ ${diagnosis.problem}`)
-  if (diagnosis.staleInserts.length > 0) {
-    lines.push(`  ⚠ stale duplicate ${PACKAGE_NAME} insert at ${describeStaleInserts(diagnosis.staleInserts)} — saving plugin settings will be rejected.`)
-    lines.push('    fix: dshwolf harness clean --write')
-  }
-  if (diagnosis.mutualExclusion) lines.push(...mutualExclusionLines(diagnosis))
-  else if (diagnosis.upstreamWired) {
-    lines.push(`  · upstream ${UPSTREAM_PACKAGE} installed (mutually exclusive with ${PACKAGE_NAME}; do not install both)`)
-  }
-  return lines
 }
 
 /**
@@ -824,33 +747,6 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
       io.out(hits.map((b) => `- ${b.error_message} → ${b.fix}${b.file !== undefined ? ` (${b.file})` : ''}`).join('\n'))
       return 0
     }
-    case 'register': {
-      await registerProject(dir)
-      io.out(`registered ${dir}`)
-      return 0
-    }
-    case 'unregister': {
-      return (await unregisterProject(dir)) ? (io.out(`unregistered ${dir}`), 0) : (io.err('not registered'), 1)
-    }
-    case 'update': {
-      const projects = await listProjects()
-      if (projects.length === 0) {
-        io.err('no registered projects — run `dshwolf register <dir>` first')
-        return 1
-      }
-      let failed = 0
-      for (const p of projects) {
-        try {
-          const backup = await backupBrain(p.dir)
-          const result = await scanWorkspace(p.dir)
-          io.out(`✓ ${p.name} — scan ${result.detail} (backup: ${backup})`)
-        } catch (e) {
-          failed++
-          io.err(`✗ ${p.name} — ${e instanceof Error ? e.message : e}`)
-        }
-      }
-      return failed === 0 ? 0 : 1
-    }
     case 'backups': {
       const backups = await listBackups(dir)
       io.out(backups.length === 0 ? 'no backups' : backups.join('\n'))
@@ -869,119 +765,6 @@ export async function main(argv = [], io = { out: console.log, err: console.erro
         io.err(e instanceof Error ? e.message : String(e))
         return 1
       }
-    }
-    case 'harness': {
-      // `harness status` is read-only. `harness clean` removes only stale
-      // duplicate inserts for this package (backed up next to the patch), never
-      // wiring or upstream rows; DSH still owns plugin installation.
-      const action = rest[0] ?? 'status'
-      if (rest.includes('--help') || rest.includes('-h')) {
-        io.out(HELP_HARNESS)
-        return 0
-      }
-      if (action === 'add') {
-        io.err('`dshwolf harness add` was removed — DSH owns profile management.')
-        io.err(`Use: dsh plugin --profile <name> add ${PACKAGE_NAME}`)
-        io.err('or Plugins → Add plugin in the DSH GUI.')
-        return 2
-      }
-      if (action !== 'status' && action !== 'clean') {
-        io.err('usage: dshwolf harness status [profile ...] | clean [profile ...] [--write]')
-        return 2
-      }
-      const profilesDir = profilesDirOf()
-      let names = []
-      try {
-        names = (await readdir(profilesDir, { withFileTypes: true }))
-          .filter((e) => e.isDirectory() && existsSync(join(profilesDir, e.name, 'package.json')))
-          .map((e) => e.name)
-          .sort()
-      } catch {
-        io.err(`no DSH profiles dir at ${profilesDir}`)
-        return 1
-      }
-      const allNames = names
-      const requested = rest.slice(1).filter((a) => !a.startsWith('-'))
-      if (requested.length > 0) {
-        const missing = requested.filter((n) => !allNames.includes(n))
-        if (missing.length > 0) {
-          io.err(`no such DSH profile: ${missing.join(', ')}`)
-          return 1
-        }
-        names = requested
-      }
-      if (names.length === 0) {
-        io.out('no DSH profiles found')
-        return 0
-      }
-      const json = rest.includes('--json')
-      if (action === 'status') {
-        const diagnoses = []
-        for (const name of names) {
-          const diagnosis = await diagnoseProfile(profilesDir, name, PACKAGE_NAME)
-          if (diagnosis !== undefined) diagnoses.push(diagnosis)
-        }
-        if (json) {
-          io.out(JSON.stringify(diagnoses.map((d) => ({
-            name: d.name,
-            wired: d.wired,
-            upstreamWired: d.upstreamWired,
-            staleInserts: d.staleInserts,
-            upstreamRows: d.upstreamRows,
-            mutualExclusion: d.mutualExclusion,
-            ...(d.problem !== undefined ? { problem: d.problem } : {}),
-          }))))
-          return 0
-        }
-        for (const diagnosis of diagnoses) {
-          io.out(`${diagnosis.wired ? '✔' : '·'} ${diagnosis.name}${diagnosis.wired ? '' : `  (${PACKAGE_NAME} not wired)`}`)
-          for (const line of diagnosisLines(diagnosis)) io.out(line)
-        }
-        return 0
-      }
-      // clean
-      const write = rest.includes('--write')
-      const results = []
-      let failed = false
-      for (const name of names) {
-        try {
-          const result = await cleanProfile(profilesDir, name, { ownPackage: PACKAGE_NAME, write })
-          if (result !== undefined) results.push(result)
-        } catch (error) {
-          failed = true
-          io.err(`✗ ${name}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-      if (json) {
-        io.out(JSON.stringify(results.map((r) => ({
-          name: r.name,
-          removed: r.removed,
-          written: r.written,
-          backup: r.backupPath ?? null,
-          stale: r.stale,
-          mutualExclusion: r.mutualExclusion,
-          upstreamRows: r.upstreamRows,
-          ...(r.problem !== undefined ? { problem: r.problem } : {}),
-        }))))
-        return failed ? 1 : 0
-      }
-      for (const r of results) {
-        if (r.stale.length === 0) {
-          io.out(`· ${r.name}: no stale ${PACKAGE_NAME} insert rows`)
-        } else if (r.written) {
-          io.out(`✔ ${r.name}: removed ${r.removed} stale insert ${r.removed === 1 ? 'row' : 'rows'} (${describeStaleInserts(r.stale)})`)
-          if (r.backupPath !== undefined) io.out(`  backup: ${r.backupPath}`)
-        } else {
-          io.out(`⚠ ${r.name}: ${r.removed} stale insert ${r.removed === 1 ? 'row' : 'rows'} (${describeStaleInserts(r.stale)})`)
-          io.out(`  run \`dshwolf harness clean ${r.name} --write\` to remove ${r.removed === 1 ? 'it' : 'them'}`)
-        }
-        if (r.problem !== undefined) io.out(`  ⚠ ${r.problem}`)
-        for (const line of mutualExclusionLines(r)) io.out(line)
-      }
-      if (results.some((r) => r.written)) {
-        io.out('DSH hot-reloads the profile patch; restart DSH if the change does not take effect.')
-      }
-      return failed ? 1 : 0
     }
     default:
       io.err(USAGE)

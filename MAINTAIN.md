@@ -72,13 +72,15 @@ agent 不会重做已完成的工作
   `- insert: - id: openwolf name: '@frankrwu/dsh-openwolf'` 是旧安装残留。
   重复 insert 会组合出两条同 id 行，`dsh-settings` 写入后的比对命中第一条
   空配置行，所有设置保存都被拒绝（设置页只显示通用的「保存被拒绝」）。
-- `dshwolf harness status` 检测这种重复行（需确认包确实在
-  `dsh.profile.bundles` 且其 bundle patch 插入了 `openwolf`）；
-  `dshwolf harness clean --write` 备份后删除。实现见 `src/harness-profile.ts`：
-  基于 yaml AST range 删除整行，保留其他注释与 `!!js` 表达式。
+- 设置页保存被拒时，插件宿主通过 `settings.prepareDocument()`（回退到
+  `DSH_PROFILE_DIR/cordis.patch.yml`）定位当前 profile 补丁，调用
+  `repairProfileDir()` 检测重复行（需确认包确实在 `dsh.profile.bundles`
+  且其 bundle patch 插入了 `openwolf`），确认后备份并删除。实现见
+  `src/harness-profile.ts`：基于 yaml AST range 删除整行，保留其他注释与
+  `!!js` 表达式。设置页通过 `POST /openwolf/api/repair-settings` 触发并重试保存。
 - 上游 `dsh-openwolf` 与本包互斥（同 row id、同 9 个 `wolf_*` 工具、同 CLI、
   同 `.dshwolf/`）。插件启动时若发现 `wolf_*` 已注册就抛错并提示只保留一个；
-  `harness status` 标出同时存在两者的 profile。
+  同时存在两者的 profile 会在启动时被拒绝加载。
 
 ## 上下文管理
 

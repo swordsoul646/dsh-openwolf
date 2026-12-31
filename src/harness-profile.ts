@@ -13,7 +13,7 @@
  */
 import { existsSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { isMap, isSeq, parseDocument } from 'yaml'
 
 /** The profile patch this module inspects. */
@@ -82,6 +82,18 @@ export interface CleanResult {
   backupPath?: string
   mutualExclusion: boolean
   upstreamRows: number[]
+  problem?: string
+}
+
+/** Outcome of the automatic repair the settings page triggers on a rejected save. */
+export interface RepairResult {
+  /** True when stale duplicate insert rows were removed from the patch. */
+  repaired: boolean
+  /** Number of removed insert rows. */
+  removed: number
+  /** Backup of the patch taken before the removal. */
+  backupPath?: string
+  /** Set when the patch could not be analysed or safely edited. */
   problem?: string
 }
 
@@ -268,13 +280,12 @@ export async function profileBundleInsertsRow(
   return false
 }
 
-/** Read-only diagnosis of one profile. Returns undefined when it has no manifest. */
-export async function diagnoseProfile(
-  profilesDir: string,
+/** Read-only diagnosis of one profile directory. Returns undefined when it has no manifest. */
+async function diagnoseProfileDir(
+  dir: string,
   name: string,
   ownPackage: string,
 ): Promise<ProfileDiagnosis | undefined> {
-  const dir = join(profilesDir, name)
   let manifest: Record<string, unknown>
   try {
     manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>
@@ -317,6 +328,55 @@ export async function diagnoseProfile(
   }
 }
 
+/** Read-only diagnosis of one profile. Returns undefined when it has no manifest. */
+export async function diagnoseProfile(
+  profilesDir: string,
+  name: string,
+  ownPackage: string,
+): Promise<ProfileDiagnosis | undefined> {
+  return diagnoseProfileDir(join(profilesDir, name), name, ownPackage)
+}
+
+/** Remove the given ranges from a patch, verifying the result, after backing it up. */
+async function applyRemovals(
+  patchPath: string,
+  removals: readonly RemovalRange[],
+  ownPackage: string,
+): Promise<string> {
+  const text = await readFile(patchPath, 'utf8')
+  const next = removeRanges(text, removals)
+  const verify = analyzePatch(next, { ownPackage, bundleInsertsRow: true })
+  if (verify.problem !== undefined || verify.staleInserts.length > 0) {
+    throw new Error(`cleanup verification failed: ${verify.problem ?? 'stale insert still present'}`)
+  }
+  const fileStat = await stat(patchPath)
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupPath = `${patchPath}.bak-${stamp}`
+  await writeFile(backupPath, text, { encoding: 'utf8', mode: fileStat.mode & 0o777 })
+  await writeFile(patchPath, next, 'utf8')
+  return backupPath
+}
+
+/**
+ * Repair one profile directory for the automatic settings-page recovery: remove
+ * stale duplicate inserts of this package from its cordis.patch.yml, after a
+ * backup. A no-op unless the package is a selected bundle that inserts the row
+ * and the patch really duplicates it, so an unrelated rejected save is untouched.
+ */
+export async function repairProfileDir(profileDir: string, ownPackage: string): Promise<RepairResult> {
+  const diagnosis = await diagnoseProfileDir(profileDir, basename(profileDir), ownPackage)
+  if (diagnosis === undefined) return { repaired: false, removed: 0 }
+  if (diagnosis.staleInserts.length === 0) {
+    return {
+      repaired: false,
+      removed: 0,
+      ...(diagnosis.problem !== undefined ? { problem: diagnosis.problem } : {}),
+    }
+  }
+  const backupPath = await applyRemovals(diagnosis.patchPath, diagnosis.removals, ownPackage)
+  return { repaired: true, removed: diagnosis.staleInserts.length, backupPath }
+}
+
 /**
  * Preview or apply the stale-insert cleanup for one profile. With `write`,
  * backs up `cordis.patch.yml` next to itself before replacing it.
@@ -340,16 +400,6 @@ export async function cleanProfile(
   }
   if (options.write !== true || diagnosis.staleInserts.length === 0) return base
 
-  const text = await readFile(diagnosis.patchPath, 'utf8')
-  const next = removeRanges(text, diagnosis.removals)
-  const verify = analyzePatch(next, { ownPackage: options.ownPackage, bundleInsertsRow: true })
-  if (verify.problem !== undefined || verify.staleInserts.length > 0) {
-    throw new Error(`cleanup verification failed: ${verify.problem ?? 'stale insert still present'}`)
-  }
-  const fileStat = await stat(diagnosis.patchPath)
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const backupPath = `${diagnosis.patchPath}.bak-${stamp}`
-  await writeFile(backupPath, text, { encoding: 'utf8', mode: fileStat.mode & 0o777 })
-  await writeFile(diagnosis.patchPath, next, 'utf8')
+  const backupPath = await applyRemovals(diagnosis.patchPath, diagnosis.removals, options.ownPackage)
   return { ...base, written: true, backupPath }
 }

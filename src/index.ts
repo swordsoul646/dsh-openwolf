@@ -28,7 +28,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
 import { watch, type FSWatcher } from 'chokidar'
 import { realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 import {
   scanCodebase, summarizeFile, analyzeFile, dirsFromFiles, refreshMapFromIndex, mergePartialMap,
@@ -54,6 +54,8 @@ import {
 } from './cli-command.ts'
 import { memoryWriteGate, type MemoryWriteMode } from './memory-policy.ts'
 import { registerDashboardRoutes, type DashboardWorkspace } from './dashboard-routes.ts'
+import { repairProfileDir } from './harness-profile.ts'
+import { readFileSync } from 'node:fs'
 import type { CodeMap, FileEntry, ScanOptions, ScopeBoundary, SymbolBackend } from './types.ts'
 import { isWorkspaceEnabled, type WorkspaceMode, type WorkspaceScope } from './workspace-scope.ts'
 import {
@@ -64,6 +66,11 @@ import {
 
 /** Plugin display name used in diagnostics. */
 export const name = 'dsh-openwolf'
+
+/** This package's npm name, read from its own manifest (the profile patch row uses it). */
+const PACKAGE_NAME: string = (JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { name: string }).name
 
 /** Hard dependencies: the tool registry must exist before we register. */
 export const inject = ['tools']
@@ -366,9 +373,23 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
 
   // The plugin ships its own settings page (lib/client.js). Tell dsh-settings
   // not to expect an automatic form, when that optional service is present.
+  let settingsService: { prepareDocument?: () => Promise<string> } | undefined
   ctx.inject(['settings'], (inner: any) => {
+    settingsService = inner.settings
     inner.effect(() => inner.settings.configure({ auto: false }, ctx.fiber), 'openwolf: settings presentation')
   })
+
+  /** The running profile's patch path, for the automatic stale-insert repair. */
+  const currentProfilePatch = async (): Promise<string | undefined> => {
+    try {
+      const doc = await settingsService?.prepareDocument?.()
+      if (typeof doc === 'string' && doc !== '') return doc
+    } catch {
+      // Fall through to the profile directory environment variable.
+    }
+    const dir = process.env.DSH_PROFILE_DIR
+    return typeof dir === 'string' && dir !== '' ? join(dir, 'cordis.patch.yml') : undefined
+  }
 
   /** Current workspace scope settings. */
   const workspaceScope = (): WorkspaceScope => ({
@@ -565,6 +586,11 @@ export function apply(ctx: Context, rawConfig: ConfigRefs) {
           totalLines: map.totalLines,
           truncated: map.truncated,
         }
+      },
+      repairSettingsProfile: async () => {
+        const patchPath = await currentProfilePatch()
+        if (patchPath === undefined) return { repaired: false, removed: 0 }
+        return repairProfileDir(dirname(patchPath), PACKAGE_NAME)
       },
     })
   })

@@ -7,6 +7,7 @@ import {
   analyzePatch,
   cleanProfile,
   diagnoseProfile,
+  repairProfileDir,
   removeRanges,
 } from '../src/harness-profile.ts'
 
@@ -164,6 +165,29 @@ test('diagnoseProfile flags the upstream dsh-openwolf conflict', async () => {
     const diagnosis = await diagnoseProfile(profilesDir, 'both', OWN)
     assert.equal(diagnosis?.mutualExclusion, true)
     assert.equal(diagnosis?.upstreamWired, true)
+  } finally {
+    await rm(profilesDir, { recursive: true, force: true })
+  }
+})
+
+test('repairProfileDir removes only the stale own insert and backs up the patch', async () => {
+  const profilesDir = await mkdtemp(join(tmpdir(), 'openwolf-repair-'))
+  try {
+    const dir = await makeProfile(profilesDir, 'web')
+    const patchPath = join(dir, 'cordis.patch.yml')
+    const result = await repairProfileDir(dir, OWN)
+    assert.equal(result.repaired, true)
+    assert.equal(result.removed, 1)
+    assert.ok(result.backupPath !== undefined)
+    assert.equal(await readFile(result.backupPath, 'utf8'), DUPLICATE_INSERT)
+    const text = await readFile(patchPath, 'utf8')
+    assert.equal(text.includes('    - id: openwolf'), false)
+    assert.ok(text.includes('- id: openwolf'), 'config override survives')
+    assert.equal((await diagnoseProfile(profilesDir, 'web', OWN))?.staleInserts.length, 0)
+
+    const again = await repairProfileDir(dir, OWN)
+    assert.equal(again.repaired, false)
+    assert.equal(again.removed, 0)
   } finally {
     await rm(profilesDir, { recursive: true, force: true })
   }

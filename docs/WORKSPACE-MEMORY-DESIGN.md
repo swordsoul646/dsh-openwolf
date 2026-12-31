@@ -114,7 +114,7 @@ Client：
   - workspaceId 筛选（路径 fallback）。
 - `src/client.js`
   - 设置页 workspaceId 选择、显示总记忆位置/folders。
-- `bin/wolf.mjs`、`src/registry.ts`
+- `bin/wolf.mjs`、`src/backup.ts`
   - 适配 DSH home（`resolveDshHome`）、scope/workspace 解析、旧 `~/.dsh-wolf-registry.json` 兼容迁移；目前 bin 硬编码 `.dsh/profiles`。
 - 测试
   - scanner 边界（root 例外、嵌套边界、不进入子树）；
@@ -147,4 +147,4 @@ Client：
 
 - DSH `dsh-home-paths/src/index.ts`：`DSH_HOME` 与 `data`/`state`/`cache` 分类路径。
 - DSH `dsh-workspace/src/index.ts`：`resolveBySession`、`environments`。
-- 本仓库现有实现：`src/scanner.ts`、`src/index.ts`、`src/brain.ts`、`src/ignore.ts`、`src/workspace-scope.ts`、`src/registry.ts`、`bin/wolf.mjs`。
+- 本仓库现有实现：`src/scanner.ts`、`src/index.ts`、`src/brain.ts`、`src/ignore.ts`、`src/workspace-scope.ts`、`src/backup.ts`、`bin/wolf.mjs`。

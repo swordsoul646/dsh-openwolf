@@ -10,6 +10,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WolfBrain } from './brain.ts'
+import type { RepairResult } from './harness-profile.ts'
 import {
   dashboardActivityData,
   dashboardAnatomyData,
@@ -37,6 +38,11 @@ export interface DashboardRouteHost {
   sessionWorkspace(sessionId: string): Promise<DashboardWorkspace | null>
   /** Rescan one workspace's code map and persist the new scan state. */
   refreshWorkspace(workspace: DashboardWorkspace): Promise<DashboardScanResult>
+  /**
+   * Remove stale duplicate profile inserts after the settings page reports a
+   * rejected save. Absent when the host cannot locate its own profile patch.
+   */
+  repairSettingsProfile?(): Promise<RepairResult>
 }
 
 /** Result of a dashboard-triggered rescan. */
@@ -180,4 +186,14 @@ export function registerDashboardRoutes(ctx: DashboardRouteContext, host: Dashbo
     const result = await host.refreshWorkspace(target.workspace)
     return { status: 200, body: { ok: true, workspaceId: target.workspace.id, ...result } }
   }, 'POST')
+
+  // Automatic recovery for the settings page: a rejected save asks the Host
+  // whether the running profile's patch still duplicates this package's row.
+  // A no-op unless the patch provably carries a stale own insert (backup first).
+  if (host.repairSettingsProfile !== undefined) {
+    route(`${API_BASE}/repair-settings`, async () => {
+      const result = await host.repairSettingsProfile!()
+      return { status: 200, body: result }
+    }, 'POST')
+  }
 }

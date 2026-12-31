@@ -14,6 +14,19 @@ promoted to `latest` when verified. Version history follows
   selected workspace (POST `/openwolf/api/refresh`), then reloads the current
   tab so a stale-map warning clears immediately.
 
+### Changed
+
+- **Settings save recovery is built in.** When the settings page reports a
+  rejected save, it asks the Host to check the running profile's
+  `cordis.patch.yml` (POST `/openwolf/api/repair-settings`). If the patch
+  carries a stale duplicate `insert` row for this package, the Host backs it
+  up, removes only those rows, and the page retries the save. The
+  `dshwolf harness` command family (`status` / `clean`) is removed.
+- **Project registry commands removed.** `dshwolf register`, `dshwolf unregister`,
+  and `dshwolf update` are removed along with the machine-local project
+  registry; DSH's own workspace management and the plugin's automatic rescan
+  replace them. `dshwolf backups` / `restore` and `import-openwolf` stay.
+
 ### Removed
 
 - **Auto-rescan timer.** The `autoRescanMinutes` option and its in-process

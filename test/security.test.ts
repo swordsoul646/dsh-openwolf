@@ -83,7 +83,7 @@ test('source audit: no shell-string execution (exec/spawn with string)', async (
     join(base, 'src/digest.ts'),
     join(base, 'src/dashboard-data.ts'),
     join(base, 'bin/wolf.mjs'),
-    join(base, 'src/registry.ts'),
+    join(base, 'src/backup.ts'),
   ]
   for (const f of files) {
     const src = readFileSync(f, 'utf8')

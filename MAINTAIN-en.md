@@ -80,15 +80,18 @@ the model by the session-start digest, and the full map stays in
   duplicate insert composes two rows with the same id, and after a write
   `dsh-settings` compares the first (config-less) row, so every settings save
   is rejected (the page only shows the generic "Save was rejected").
-- `dshwolf harness status` detects such duplicates (it first confirms the
-  package is in `dsh.profile.bundles` and its bundle patch inserts `openwolf`);
-  `dshwolf harness clean --write` backs up and removes them. See
+- When the settings page reports a rejected save, the plugin Host locates the
+  running profile's patch through `settings.prepareDocument()` (falling back to
+  `DSH_PROFILE_DIR/cordis.patch.yml`) and calls `repairProfileDir()`, which
+  confirms the package is in `dsh.profile.bundles` and its bundle patch inserts
+  `openwolf`, then backs up and removes the stale rows. See
   `src/harness-profile.ts`: removal works on yaml AST ranges, one full line per
-  node, preserving other comments and `!!js` expressions.
+  node, preserving other comments and `!!js` expressions. The settings page
+  triggers it with `POST /openwolf/api/repair-settings` and retries the save.
 - Upstream `dsh-openwolf` is mutually exclusive with this package (same row id,
   same nine `wolf_*` tools, same CLI, same `.dshwolf/`). On startup the plugin
   throws if `wolf_*` names are already registered, telling the user to keep
-  only one; `harness status` flags profiles with both.
+  only one; a profile with both fails to load.
 
 ## Context Management
 

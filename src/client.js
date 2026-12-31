@@ -105,7 +105,8 @@ if (loader !== undefined) {
         reset: '恢复默认',
         saved: '已保存',
         rejected: '保存被拒绝，请检查数值后重试',
-        rejectedHint: '若反复被拒绝：profile 里可能残留旧的 openwolf insert 行，或同时安装了上游 dsh-openwolf。运行 `dshwolf harness status` 查看；`dshwolf harness clean --write` 可清理旧行。',
+        repaired: '已自动清理旧的 profile 配置，请再点一次保存',
+        rejectedHint: '若反复被拒绝：检查是否同时安装了上游 dsh-openwolf，或 profile 的 cordis.patch.yml 里仍有重复的 openwolf 行。',
         failed: '保存失败',
         loading: '正在读取设置…',
         unavailable: '当前 DSH 未提供设置服务（需要 0.4.0-alpha.2 或更新版本）',
@@ -203,7 +204,8 @@ if (loader !== undefined) {
         reset: 'Reset to default',
         saved: 'Saved',
         rejected: 'Save was rejected — check the values and try again',
-        rejectedHint: 'If saving keeps failing, the profile may still have a stale openwolf insert row, or the upstream dsh-openwolf plugin may be installed too. Run `dshwolf harness status`; `dshwolf harness clean --write` removes the stale row.',
+        repaired: 'Stale profile config was cleaned up automatically — click Save again',
+        rejectedHint: 'If saving keeps failing, check whether the upstream dsh-openwolf plugin is also installed, or whether the profile cordis.patch.yml still has a duplicate openwolf row.',
         failed: 'Save failed',
         loading: 'Loading settings…',
         unavailable: 'This DSH does not serve plugin settings (needs 0.4.0-alpha.2 or newer)',
@@ -702,6 +704,26 @@ if (loader !== undefined) {
         const writable = snap.writable === true
         const dirtyKeys = Object.keys(edits)
 
+        /** Try the Host's stale-profile repair after a rejected write. */
+        const repairStaleProfile = async () => {
+          try {
+            const result = await dashboardFetchJson('/openwolf/api/repair-settings', 'POST')
+            return result !== null && typeof result === 'object' && result.repaired === true
+          } catch {
+            return false
+          }
+        }
+        /** Run one write; on rejection repair the profile patch and retry. */
+        const writeWithRepair = async (run) => {
+          if (await run()) return 'saved'
+          if (!(await repairStaleProfile())) return 'rejected'
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            await new Promise((done) => setTimeout(done, 500))
+            if (await run()) return 'saved'
+          }
+          return 'repaired'
+        }
+
         const setEdit = (key, draft) => {
           setNotice(null)
           setEdits((prev) => ({ ...prev, [key]: draft }))
@@ -716,11 +738,14 @@ if (loader !== undefined) {
           try {
             const def = FIELD_BY_KEY[key]
             const keys = def?.kind === 'workspaceList' ? ['workspaceIds', 'workspaces'] : [key]
-            let ok = true
-            for (const field of keys) {
-              if (!(await props.unsetField(field))) ok = false
-            }
-            setNotice(ok ? { kind: 'saved' } : { kind: 'rejected' })
+            const outcome = await writeWithRepair(async () => {
+              let ok = true
+              for (const field of keys) {
+                if (!(await props.unsetField(field))) ok = false
+              }
+              return ok
+            })
+            setNotice({ kind: outcome })
           } catch {
             setNotice({ kind: 'failed' })
           }
@@ -746,12 +771,12 @@ if (loader !== undefined) {
           if (ops.length === 0) return
           setSaving(true)
           try {
-            const ok = await props.mutate(ops)
-            if (ok) {
+            const outcome = await writeWithRepair(() => props.mutate(ops))
+            if (outcome === 'saved') {
               setEdits({})
               setNotice({ kind: 'saved' })
             } else {
-              setNotice({ kind: 'rejected' })
+              setNotice({ kind: outcome })
             }
           } catch {
             setNotice({ kind: 'failed' })
@@ -847,8 +872,9 @@ if (loader !== undefined) {
         const noticeText = notice === null ? ''
           : notice.kind === 'saved' ? t('saved')
             : notice.kind === 'rejected' ? t('rejected')
-              : notice.kind === 'invalid' ? t('invalid')
-                : t('failed')
+              : notice.kind === 'repaired' ? t('repaired')
+                : notice.kind === 'invalid' ? t('invalid')
+                  : t('failed')
         const noticeClass = notice !== null && notice.kind !== 'saved' ? 'ow-notice error' : 'ow-notice'
 
         return h('div', { className: 'ow-page' },

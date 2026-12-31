@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { main } from '../bin/wolf.mjs'
 import { WolfBrain } from '../src/brain.ts'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -117,8 +117,7 @@ test('--help / -h / bare invocation print grouped usage and exit 0', async () =>
     assert.match(out, /usage: dshwolf <command>/)
     assert.match(out, /Brain lifecycle/)
     assert.match(out, /Memory & bugs/)
-    assert.match(out, /Registry & backups/)
-    assert.match(out, /Harness status/)
+    assert.match(out, /Backups/)
     assert.match(out, /--version/)
   }
 })
@@ -129,12 +128,10 @@ test('--version prints the package version and exits 0', async () => {
   assert.match(out, /dshwolf \d+\.\d+\.\d+ \(@frankrwu\/dsh-openwolf\)/)
 })
 
-test('subcommand help: bug/harness --help and bare invocation', async () => {
+test('subcommand help: bug --help and bare invocation', async () => {
   const cases: Array<[string[], RegExp]> = [
     [['bug', '--help'], /usage: dshwolf bug search/],
     [['bug'], /usage: dshwolf bug search/],
-    [['harness', '--help'], /usage: dshwolf harness status/],
-    [['harness', '-h'], /usage: dshwolf harness/],
   ]
   for (const [args, re] of cases) {
     out = ''
@@ -264,29 +261,17 @@ test('bug search finds logged bugs', async () => {
   assert.match(out, /boom/)
 })
 
-test('register/update/backups/restore round-trip with a test registry', async () => {
-  const reg = join(dir, '..', `reg-${Date.now()}.json`)
-  const oldEnv = process.env.DSH_WOLF_REGISTRY
-  process.env.DSH_WOLF_REGISTRY = reg
-  try {
-    out = ''
-    assert.equal(await main(['register', dir], io), 0)
-    out = ''
-    assert.equal(await main(['update'], io), 0)
-    assert.match(out, /scan .*files/)
-    out = ''
-    assert.equal(await main(['backups', dir], io), 0)
-    const tag = out.trim().split('\n')[0] ?? ''
-    assert.ok(tag.length > 0, 'backup tag listed')
-    out = ''
-    assert.equal(await main(['restore', tag, dir], io), 0)
-    assert.match(out, /restored from/)
-    assert.equal(await main(['unregister', dir], io), 0)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_REGISTRY
-    else process.env.DSH_WOLF_REGISTRY = oldEnv
-    await rm(reg, { force: true })
-  }
+test('backups and restore round-trip from a manual backup', async () => {
+  const { backupBrain } = await import('../src/backup.ts')
+  const created = await backupBrain(dir)
+  out = ''
+  assert.equal(await main(['backups', dir], io), 0)
+  const tag = out.trim().split('\n')[0] ?? ''
+  assert.ok(tag.length > 0, 'backup tag listed')
+  assert.ok(created.includes(tag))
+  out = ''
+  assert.equal(await main(['restore', tag, dir], io), 0)
+  assert.match(out, /restored from/)
 })
 
 test('lazy brain creation writes the OPENWOLF.md protocol', async () => {
@@ -299,137 +284,5 @@ test('lazy brain creation writes the OPENWOLF.md protocol', async () => {
     assert.match(protocol, /wolf_bug/)
   } finally {
     await rm(project, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf harness status lists profiles and wiring', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-'))
-  await mkdir(join(profiles, 'web'), { recursive: true })
-  await mkdir(join(profiles, 'headless'), { recursive: true })
-  await writeFile(join(profiles, 'web/package.json'), JSON.stringify({
-    name: 'dsh-profile-web', private: true,
-    dependencies: { '@frankrwu/dsh-openwolf': '0.8.5' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@frankrwu/dsh-openwolf'] } },
-  }))
-  await writeFile(join(profiles, 'headless/package.json'), JSON.stringify({
-    name: 'dsh-profile-headless', private: true,
-    dependencies: {},
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
-  }))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    out = ''
-    assert.equal(await main(['harness', 'status'], io), 0)
-    assert.match(out, /✔ web/)
-    assert.match(out, /· headless.*not wired/)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf harness add was removed and does not touch profiles', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-bad-'))
-  await mkdir(join(profiles, 'cli'), { recursive: true })
-  await writeFile(join(profiles, 'cli/package.json'), JSON.stringify({
-    name: 'dsh-profile-cli', private: true,
-    dependencies: {},
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
-  }))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    err = ''
-    assert.equal(await main(['harness', 'add', 'cli'], io), 2)
-    assert.match(err, /removed/)
-    assert.match(err, /dsh plugin --profile <name> add @frankrwu\/dsh-openwolf/)
-    const doc = JSON.parse(await readFile(join(profiles, 'cli/package.json'), 'utf8'))
-    assert.equal(doc.dependencies['@frankrwu/dsh-openwolf'], undefined, 'profile is not modified')
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf harness status flags stale openwolf insert and clean --write removes it', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-stale-'))
-  const web = join(profiles, 'web')
-  await mkdir(join(web, 'node_modules', '@frankrwu', 'dsh-openwolf'), { recursive: true })
-  await writeFile(join(web, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-web', private: true,
-    dependencies: { '@frankrwu/dsh-openwolf': '0.11.1' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@frankrwu/dsh-openwolf'] } },
-  }))
-  await writeFile(join(web, 'node_modules', '@frankrwu', 'dsh-openwolf', 'package.json'), JSON.stringify({
-    name: '@frankrwu/dsh-openwolf', version: '0.11.1',
-    dsh: { bundle: { patch: './cordis.patch.yml' } },
-  }))
-  await writeFile(
-    join(web, 'node_modules', '@frankrwu', 'dsh-openwolf', 'cordis.patch.yml'),
-    '- insert:\n    - id: openwolf\n      name: "@frankrwu/dsh-openwolf"\n',
-  )
-  const patch = [
-    '# profile patch',
-    '- insert:',
-    '    - id: openwolf',
-    "      name: '@frankrwu/dsh-openwolf'",
-    '- id: openwolf',
-    '  config:',
-    '    interceptReads: false',
-    '',
-  ].join('\n')
-  await writeFile(join(web, 'cordis.patch.yml'), patch)
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    out = ''
-    assert.equal(await main(['harness', 'status'], io), 0)
-    assert.match(out, /stale duplicate @frankrwu\/dsh-openwolf insert at cordis\.patch\.yml:2-4/)
-    assert.match(out, /harness clean --write/)
-
-    out = ''
-    assert.equal(await main(['harness', 'clean'], io), 0)
-    assert.match(out, /run `dshwolf harness clean web --write`/)
-    assert.equal(await readFile(join(web, 'cordis.patch.yml'), 'utf8'), patch, 'preview leaves the patch untouched')
-
-    out = ''
-    assert.equal(await main(['harness', 'clean', 'web', '--write'], io), 0)
-    assert.match(out, /removed 1 stale insert row/)
-    const after = await readFile(join(web, 'cordis.patch.yml'), 'utf8')
-    assert.equal(after.includes('    - id: openwolf'), false)
-    assert.ok(after.includes('interceptReads: false'), 'config override survives')
-    assert.ok((await readdir(web)).some((file) => file.startsWith('cordis.patch.yml.bak-')), 'backup exists')
-
-    out = ''
-    assert.equal(await main(['harness', 'status'], io), 0)
-    assert.equal(/stale duplicate/.test(out), false)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
-  }
-})
-
-test('dshwolf harness status flags the upstream dsh-openwolf conflict', async () => {
-  const profiles = await mkdtemp(join(tmpdir(), 'openwolf-profiles-conflict-'))
-  await mkdir(join(profiles, 'both'), { recursive: true })
-  await writeFile(join(profiles, 'both', 'package.json'), JSON.stringify({
-    name: 'dsh-profile-both', private: true,
-    dependencies: { '@frankrwu/dsh-openwolf': '0.11.1', 'dsh-openwolf': '0.10.2' },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@frankrwu/dsh-openwolf', 'dsh-openwolf'] } },
-  }))
-  const oldEnv = process.env.DSH_WOLF_PROFILES_DIR
-  process.env.DSH_WOLF_PROFILES_DIR = profiles
-  try {
-    out = ''
-    assert.equal(await main(['harness', 'status'], io), 0)
-    assert.match(out, /mutual exclusion: upstream dsh-openwolf is also present/)
-  } finally {
-    if (oldEnv === undefined) delete process.env.DSH_WOLF_PROFILES_DIR
-    else process.env.DSH_WOLF_PROFILES_DIR = oldEnv
-    await rm(profiles, { recursive: true, force: true })
   }
 })

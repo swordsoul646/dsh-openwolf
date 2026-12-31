@@ -133,7 +133,7 @@ Dashboard binds 127.0.0.1 + timing-safe token; arg arrays only (no shell interpo
 
 ### P4 — Completion pass (v0.6) ✅ SHIPPED (0.6.0-rc.3)
 - ✅ Cron system (H2): zero-dep 5-field parser/matcher (+ `@` shorthands, month/weekday names), minute-anchored timer + in-flight guard, durable tasks (`.dshwolf/cron-tasks.json`), CLI `cron add/list/run/remove`, `wolf_schedule` tool (model registers zero-token tasks), daemon `serve`
-- ✅ Project registry + update/restore: `~/.dsh-wolf-registry.json` (env-overridable), `register`/`unregister`/`update` (backup + rescan)/`backups`/`restore [tag]`
+- ✅ Backups + restore: `backups`/`restore [tag]` (registry and `register`/`unregister`/`update` removed; DSH manages workspaces)
 - ✅ **B1 durable anatomy index**: `.dshwolf/anatomy-index.json` per-file entries; incremental refresh re-analyzes only drifted files (cold-start + dashboard no longer full-scan)
 - ✅ **F security regression suite**: traversal matrix, dashboard auth (both transports), secret denylist full-pipeline, no-shell-interpolation source audit — caught 2 real denylist bugs
 - ✅ `bug search` CLI; `OPENWOLF.md` protocol; dashboard panels (overview/activity/cron); symbol hints sorted by token size
