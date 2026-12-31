@@ -7,6 +7,8 @@ promoted to `latest` when verified. Version history follows
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-31
+
 ### Added
 
 - **Dashboard rescan button.** The side-panel header now has a Rescan button

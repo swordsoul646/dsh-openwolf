@@ -1,17 +1,17 @@
 # 本工程与上游的行为差异
 
 对比基线：上游 `hawk2048/dsh-openwolf` `master` = `v0.10.2`
-（commit `2a9afef`，2026-10-08）。本工程：dsh-openwolf 0.17.0，fork 自该基线。
+（commit `2a9afef`，2026-10-08）。本工程：dsh-openwolf 0.18.0，fork 自该基线。
 
 用语：**dsh-openwolf** 指本工程；**上游** 指 `hawk2048/dsh-openwolf`；
 **openwolf** 指 `cytostack/openwolf` 的 CLI 工具。
 
-完整变更见 [CHANGELOG.md](../CHANGELOG.md) 的 0.11.0 至 0.17.0。本表只列用户可
+完整变更见 [CHANGELOG.md](../CHANGELOG.md) 的 0.11.0 至 0.18.0。本表只列用户可
 观察的行为差异。
 
 ## 1. 安装与宿主契约
 
-| 项 | 上游 0.10.2 | 本工程 0.17.0 |
+| 项 | 上游 0.10.2 | 本工程 0.18.0 |
 | --- | --- | --- |
 | npm 包名 | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
 | `cordis.patch.yml` 行 `name` | `dsh-openwolf` | `@frankrwu/dsh-openwolf` |
@@ -63,6 +63,9 @@
   `daemon`、`dshwolf cron`、`wolf_schedule` 工具、`config.json` 的 `dashboard`
   块）；仪表盘数据改由 DSH 右侧面板通过 DSH 自身 Web 服务上的同源
   `/openwolf/api/*` 路由读取，沿用 DSH 登录态，不需要额外端口或 token。
+- 本工程新增 `dshwolf export-openwolf`：把 `.dshwolf/` 的 cerebrum、buglog、
+  STATUS 静态回写到 `.wolf/`（只追加缺失条目、写前备份、upsert 受管标记块），
+  供 OpenWolf/Claude Code 等 agent 读取；上游没有此命令。
 
 ## 6. 配置来源收口
 
@@ -104,4 +107,6 @@
   布局保持兼容（`wolf_schedule` 随 cron 在 0.17.0 移除）。
 - 0.11.1 只有发布自动化与构建日志变化，无运行时行为变化；0.12.0 新增 harness
   诊断/清理、上游互斥守卫与冷会话 anatomy 提示修复；0.17.0 移除独立仪表盘、
-  daemon、cron 与 `dshwolf init`，仪表盘迁入 DSH 右侧面板。
+  daemon、cron 与 `dshwolf init`，仪表盘迁入 DSH 右侧面板；0.18.0 移除自动重扫
+  定时器与项目注册表命令，设置页可自动修复旧 `insert` 行，并新增
+  `dshwolf export-openwolf` 与面板「重新扫描」按钮。
